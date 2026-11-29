@@ -107,6 +107,16 @@ python scripts/update_dataset.py --mission Kepler --retry-failed
 python scripts/update_dataset.py --mission Kepler --target-id 10797460 --force
 ```
 
+### D. Preprocess Downloaded Light Curves (YAML-Driven)
+```powershell
+python scripts/preprocess.py --mission Kepler --input data/interim/kepler_sample_200pos_200neg.csv
+```
+
+### E. Validate Datasets & Generate Quality Reports + Plots
+```powershell
+python scripts/validate.py --mission Kepler --input data/interim/kepler_sample_200pos_200neg.csv --verify-fits
+```
+
 ---
 
 ## 5. GitHub Sharing Policy (What Is Pushed vs. Ignored)
@@ -144,7 +154,7 @@ git push -u origin main
 - [x] **Phase 2:** Dataset ingestion & target ID mapping (`target_mapper.py`, `dataset_ingestor.py`, mapping & unresolved-target reports, full + 200/200 sample preparation).
 - [x] **Phase 3:** Lightkurve & NASA MAST download manager (`mast_client.py`, `lightcurve_downloader.py`, `download_manager.py`, `scripts/download.py`).
 - [x] **Phase 4:** Persistent manifest, caching, duplicate detection, and incremental updates (`manifest.py`, `metadata_store.py`, `dataset_registry.py`, `scripts/update_dataset.py`).
-- [ ] **Phase 5:** Independent preprocessing modules (`quality_filter.py`, `missing_values.py`, `detrending.py`, `normalization.py`, `phase_folding.py`, `resampling.py`, `pipeline.py`, `scripts/preprocess.py`).
-- [ ] **Phase 6:** Data validation, quality reports, and diagnostic visualizations (`scripts/validate.py`).
+- [x] **Phase 5:** Independent preprocessing modules (`lightcurve_data.py`, `quality_filter.py`, `missing_values.py`, `outlier_removal.py`, `detrending.py`, `normalization.py`, `phase_folding.py`, `resampling.py`, `pipeline.py`, `scripts/preprocess.py`).
+- [x] **Phase 6:** Data validation, quality reports, and diagnostic visualizations (`data_validator.py`, `quality_report.py`, `lightcurve_plotter.py`, `scripts/validate.py`).
 - [ ] **Phase 7:** Feature extraction & CNN/LSTM/XGBoost exports with target-grouped splits (`scripts/generate_features.py`, `scripts/export_dataset.py`).
 - [ ] **Phase 8:** Full offline synthetic test suite and interactive notebooks.
