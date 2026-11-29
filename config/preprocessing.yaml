@@ -1,0 +1,57 @@
+version: "1.0.0"
+preserve_raw_arrays: true
+
+quality_filter:
+  enabled: true
+  kepler_bitmask: default
+  tess_bitmask: default
+
+missing_values:
+  enabled: true
+  drop_nan_time: true
+  drop_nan_flux: true
+  drop_inf: true
+  drop_nonpositive_flux: false
+
+outlier_removal:
+  enabled: true
+  method: sigma_clip
+  # Asymmetric clipping preserves downward transit dips while removing upward cosmic-ray spikes.
+  sigma_upper: 4.0
+  sigma_lower: null
+  max_iters: 3
+
+detrending:
+  enabled: true
+  method: savgol
+  window_length: 401
+  polyorder: 2
+  break_tolerance: 5
+  niters: 3
+  sigma: 3.0
+  mask_transits: true
+
+normalization:
+  enabled: true
+  method: median
+  center_at_zero: false
+
+phase_folding:
+  enabled: false
+  normalize_phase: true
+  phase_range: [-0.5, 0.5]
+  require_ephemeris: true
+
+resampling:
+  enabled: false
+  method: bin
+  sequence_length: 1024
+  # Prevents accidentally compressing an entire multi-month Kepler quarter into 1024 points.
+  guard_full_quarter_downsample: true
+
+export:
+  cnn_sequence_length: 1024
+  lstm_sequence_length: 1024
+  xgboost_formats:
+    - csv
+    - parquet

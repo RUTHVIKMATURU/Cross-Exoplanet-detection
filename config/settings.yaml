@@ -1,0 +1,131 @@
+project:
+  name: exoplanet-pipeline
+  version: "0.1.0"
+  default_mission: Kepler
+
+paths:
+  raw_dir: data/raw
+  interim_dir: data/interim
+  processed_dir: data/processed
+  features_dir: data/features
+  metadata_dir: data/metadata
+  manifests_dir: data/manifests
+  logs_dir: logs
+
+logging:
+  level: INFO
+  console_level: INFO
+  file_level: DEBUG
+  log_file: pipeline.log
+  max_bytes: 10485760
+  backup_count: 5
+
+dataset:
+  comment_char: "#"
+  # Ordered alias lists for flexible CSV/Excel ingestion.
+  # The first matching column found in the input file is mapped to the canonical field.
+  column_mapping:
+    planet_id:
+      - planet_id
+      - kepoi_name
+      - toi
+      - pl_name
+      - planet_name
+    kepler_name:
+      - kepler_name
+    kic_id:
+      - kic_id
+      - kepid
+      - kic
+      - KIC
+    tic_id:
+      - tic_id
+      - tid
+      - tic
+      - TIC
+    koi_id:
+      - koi_id
+      - kepoi_name
+      - koi
+      - KOI
+    toi_id:
+      - toi_id
+      - toi
+      - TOI
+    label:
+      - label
+      - koi_disposition
+      - tfopwg_disp
+      - disposition
+    secondary_label:
+      - koi_pdisposition
+      - pdisposition
+    orbital_period:
+      - orbital_period
+      - koi_period
+      - pl_orbper
+      - period
+    transit_epoch:
+      - transit_epoch
+      - koi_time0bk
+      - pl_tranmid
+      - t0
+      - epoch
+    transit_duration:
+      - transit_duration
+      - koi_duration
+      - pl_trandurh
+      - duration
+    transit_depth:
+      - transit_depth
+      - koi_depth
+      - pl_trandep
+      - depth
+    planet_radius:
+      - planet_radius
+      - koi_prad
+      - pl_rade
+      - prad
+    stellar_radius:
+      - stellar_radius
+      - koi_srad
+      - st_rad
+      - srad
+    stellar_teff:
+      - stellar_teff
+      - koi_steff
+      - st_teff
+      - teff
+    ra:
+      - ra
+      - RA
+    dec:
+      - dec
+      - DEC
+
+  label_mapping:
+    positive_labels:
+      - CONFIRMED
+      - CP
+      - KP
+      - "1"
+    negative_labels:
+      - FALSE POSITIVE
+      - FP
+      - "0"
+    uncertain_labels:
+      - CANDIDATE
+      - PC
+      - APC
+    include_uncertain: false
+
+splitting:
+  strategy: group_by_target
+  group_column: target_id
+  train_ratio: 0.70
+  val_ratio: 0.15
+  test_ratio: 0.15
+  random_seed: 42
+  stratify: true
+  source_mission: Kepler
+  target_mission: TESS

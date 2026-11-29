@@ -1,0 +1,29 @@
+missions:
+  Kepler:
+    author: Kepler
+    cadence: long
+    exptime: null
+    quarters: null
+    flux_column: pdcsap_flux
+
+  TESS:
+    author: SPOC
+    cadence: short
+    exptime: null
+    sectors: null
+    flux_column: pdcsap_flux
+
+network:
+  max_retries: 4
+  backoff_base_seconds: 2.0
+  backoff_max_seconds: 60.0
+  timeout_seconds: 60
+  rate_limit_delay_seconds: 0.25
+
+storage:
+  preserve_raw: true
+  overwrite_raw: false
+  verify_fits: true
+  hash_algorithm: sha256
+  skip_existing_valid: true
+  download_dir_per_target: true
