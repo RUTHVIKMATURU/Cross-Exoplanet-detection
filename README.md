@@ -117,6 +117,30 @@ python scripts/preprocess.py --mission Kepler --input data/interim/kepler_sample
 python scripts/validate.py --mission Kepler --input data/interim/kepler_sample_200pos_200neg.csv --verify-fits
 ```
 
+### F. Extract Non-Leaking Tabular Features (XGBoost)
+```powershell
+python scripts/generate_features.py --mission Kepler
+```
+
+### G. Export Model-Ready Datasets (1D-CNN, LSTM, XGBoost)
+```powershell
+# Export 1D-CNN sequences (enable phase_folding & resampling in config/preprocessing.yaml first for full-quarter curves)
+python scripts/export_dataset.py --mission Kepler --model cnn
+
+# Export LSTM sequences or XGBoost split matrices (or all three at once)
+python scripts/export_dataset.py --mission Kepler --model lstm
+python scripts/export_dataset.py --mission Kepler --model xgboost
+python scripts/export_dataset.py --mission Kepler --model all --seed 42
+```
+
+### End-to-End Quick Start Flow
+1. `dataset_ingestor.py` — normalize KOI/TOI catalog and build `kepler_full_labeled.csv` + `kepler_sample_200pos_200neg.csv`
+2. `scripts/download.py` — download untouched raw `.fits` light curves from NASA MAST (`--dry-run` first)
+3. `scripts/preprocess.py` — run YAML-driven quality filtering, detrending, normalization, and optional phase folding/resampling
+4. `scripts/validate.py` — verify FITS/arrays, build quality summary CSV/JSON, and save diagnostic PNG plots
+5. `scripts/generate_features.py` — compute 26 non-leaking numerical light-curve features (CSV + Parquet)
+6. `scripts/export_dataset.py` — create star-disjoint (`target_id`-grouped) splits for 1D-CNN, LSTM, and XGBoost (TESS goes strictly to `target_test`)
+
 ---
 
 ## 5. GitHub Sharing Policy (What Is Pushed vs. Ignored)
@@ -124,17 +148,15 @@ python scripts/validate.py --mission Kepler --input data/interim/kepler_sample_2
 The repository [`.gitignore`](file:///d:/Major%20Project/Dataset_Creation_Training/exoplanet-pipeline/.gitignore) ensures large datasets, local environments, and logs are **never pushed to GitHub**, while preserving the empty folder layout via `.gitkeep` files:
 
 - **Shared on GitHub:** `src/`, `scripts/`, `tests/`, `config/`, `notebooks/`, `README.md`, `requirements.txt`, `pyproject.toml`, `.gitignore`, and `.gitkeep` folder placeholders.
-- **Ignored (kept local only):** `.venv/`, `data/raw/`, `data/interim/`, `data/processed/`, `data/features/`, `data/metadata/`, `data/manifests/`, `logs/*.log*`, `__pycache__/`, `*.egg-info/`, `.pytest_cache/`, `*.fits`, `*.parquet`.
+- **Ignored (kept local only):** `.venv/`, `data/raw/`, `data/interim/`, `data/processed/`, `data/features/`, `data/metadata/`, `data/manifests/`, `logs/*.log*`, `__pycache__/`, `*.egg-info/`, `.pytest_cache/`, `*.fits`, `*.parquet`, `*.npy`, `*.npz`.
 
-### How to Push to GitHub
+### How to Push Updates to GitHub
 ```powershell
 cd "d:\Major Project\Dataset_Creation_Training\exoplanet-pipeline"
 git status
 git add .
-git commit -m "Initialize exoplanet-pipeline (Phases 1-4: config, ingestion, MAST acquisition, manifests)"
-git branch -M main
-git remote add origin https://github.com/<YOUR_USERNAME>/<YOUR_REPO_NAME>.git
-git push -u origin main
+git commit -m "Describe your update"
+git push origin main
 ```
 
 ---
@@ -144,6 +166,7 @@ git push -u origin main
 - **PowerShell `Activate.ps1` blocked:** Run `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser`.
 - **`ModuleNotFoundError: exoplanet_pipeline`:** Activate `.venv` and run `pip install --no-deps -e .` from inside `exoplanet-pipeline/`.
 - **Unicode errors in logs:** Rotating file logs explicitly write UTF-8 (`encoding="utf-8"`).
+- **Full-quarter sequence export guard:** `config/preprocessing.yaml` sets `phase_folding.enabled: false` by default so un-folded ~90-day Kepler quarters aren't blindly crushed to 2048 steps. Enable `phase_folding.enabled: true` (and `resampling.enabled: true`) before exporting phase-folded CNN/LSTM sequences.
 - **Large download caution:** Downloading all Kepler quarters for all `8,214` stars in the full catalog requires tens of GB and many hours. Always validate your pipeline on `data/interim/kepler_sample_200pos_200neg.csv` first.
 
 ---
@@ -156,5 +179,5 @@ git push -u origin main
 - [x] **Phase 4:** Persistent manifest, caching, duplicate detection, and incremental updates (`manifest.py`, `metadata_store.py`, `dataset_registry.py`, `scripts/update_dataset.py`).
 - [x] **Phase 5:** Independent preprocessing modules (`lightcurve_data.py`, `quality_filter.py`, `missing_values.py`, `outlier_removal.py`, `detrending.py`, `normalization.py`, `phase_folding.py`, `resampling.py`, `pipeline.py`, `scripts/preprocess.py`).
 - [x] **Phase 6:** Data validation, quality reports, and diagnostic visualizations (`data_validator.py`, `quality_report.py`, `lightcurve_plotter.py`, `scripts/validate.py`).
-- [ ] **Phase 7:** Feature extraction & CNN/LSTM/XGBoost exports with target-grouped splits (`scripts/generate_features.py`, `scripts/export_dataset.py`).
-- [ ] **Phase 8:** Full offline synthetic test suite and interactive notebooks.
+- [x] **Phase 7:** Feature extraction & CNN/LSTM/XGBoost exports with target-grouped splits (`feature_extractor.py`, `metadata_exporter.py`, `sequence_exporter.py`, `feature_exporter.py`, `scripts/generate_features.py`, `scripts/export_dataset.py`).
+- [x] **Phase 8:** Full offline synthetic test suite (`43` tests) and populated interactive notebooks (`notebooks/01`–`04`).
