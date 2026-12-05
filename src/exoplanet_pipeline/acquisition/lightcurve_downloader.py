@@ -10,7 +10,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from exoplanet_pipeline.acquisition.mast_client import SearchResultItem, retry_with_backoff
+from exoplanet_pipeline.acquisition.mast_client import (
+    SearchResultItem,
+    configure_mast_timeout,
+    retry_with_backoff,
+)
 from exoplanet_pipeline.config import NetworkConfig, StorageConfig
 from exoplanet_pipeline.logging_config import get_logger
 from exoplanet_pipeline.storage.manifest import (
@@ -191,6 +195,7 @@ class LightcurveDownloader:
                 )
 
         dest_path.parent.mkdir(parents=True, exist_ok=True)
+        configure_mast_timeout(self.network_config.timeout_seconds)
         try:
             with tempfile.TemporaryDirectory(prefix="lk_stage_", dir=dest_path.parent) as tmp_dir_str:
                 staging_dir = Path(tmp_dir_str)

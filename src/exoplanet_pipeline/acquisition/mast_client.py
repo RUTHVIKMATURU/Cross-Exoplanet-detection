@@ -89,6 +89,18 @@ def _safe_float(val: Any) -> float | None:
         return None
 
 
+def configure_mast_timeout(timeout_seconds: int | float) -> None:
+    """Apply configured network timeout to astroquery.mast so hung requests fail and retry."""
+    try:
+        import astroquery.mast as mast_mod
+
+        mast_mod.conf.timeout = int(timeout_seconds)
+        if hasattr(mast_mod, "Observations"):
+            mast_mod.Observations.TIMEOUT = int(timeout_seconds)
+    except Exception:
+        pass
+
+
 def _default_lightkurve_search(**kwargs: Any) -> Any:
     import lightkurve as lk
 
@@ -136,6 +148,7 @@ class MastClient:
         elif mission_norm == "tess" and mission_cfg.sectors:
             search_kwargs["sector"] = mission_cfg.sectors
 
+        configure_mast_timeout(self.network_config.timeout_seconds)
         search_result = retry_with_backoff(
             fn=lambda: self._search_backend(**search_kwargs),
             max_retries=self.network_config.max_retries,
