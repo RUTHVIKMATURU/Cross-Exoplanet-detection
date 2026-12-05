@@ -44,34 +44,50 @@ Your downloaded NASA Exoplanet Archive KOI cumulative table is located one level
 
 ---
 
-## 3. Complete Windows Setup Guide
+## 3. Complete Setup Guide (Local Windows & Remote College GPU Machine)
 
 ### Prerequisites
 - **Python 3.11+** (verified on Python `3.13.17`)
 - **Git** (verified `git 2.51.0`)
 
-### Step 1: Open PowerShell in the Project Folder
+### Option A: Fresh Setup on a College / Remote GPU Machine (Recommended for Downloading & Training)
+Because full Kepler `.fits` light curves take tens of GB, **download the dataset directly on the GPU machine** instead of downloading on a laptop and transferring gigabytes over Remote Desktop:
+
 ```powershell
-cd "d:\Major Project\Dataset_Creation_Training\exoplanet-pipeline"
+# 1. Clone the repository
+git clone https://github.com/RUTHVIKMATURU/Cross-Exoplanet-detection.git exoplanet-pipeline
+cd exoplanet-pipeline
+
+# 2. Place cumulative_2026.11.28_23.06.50.csv one folder above exoplanet-pipeline/
+#    (or pass its path directly to dataset_ingestor --input <path>)
+
+# 3. Create & activate virtual environment
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1      # On Linux/Ubuntu: source .venv/bin/activate
+
+# 4. Install dependencies & editable package
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+pip install --no-deps -e .
+
+# 5. Verify setup & generate interim catalogs (full + 200/200 sample)
+pytest
+python -m exoplanet_pipeline.acquisition.dataset_ingestor --input "..\cumulative_2026.11.28_23.06.50.csv" --mission Kepler --sample-pos 200 --sample-neg 200
 ```
 
-### Step 2: Create and Activate the Virtual Environment
+### Option B: Existing Local Windows Workspace Setup
 ```powershell
+cd "d:\Major Project\Dataset_Creation_Training\exoplanet-pipeline"
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
 > If PowerShell blocks script execution, run once:
 > `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser`
 
-### Step 3: Install Dependencies & Editable Package
 ```powershell
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 pip install --no-deps -e .
-```
-
-### Step 4: Verify Setup & Run Offline Tests
-```powershell
 python -m exoplanet_pipeline.config
 pytest
 ```
@@ -94,11 +110,14 @@ python -m exoplanet_pipeline.acquisition.dataset_ingestor `
 # Preview what will be downloaded for the 200+200 pilot sample
 python scripts/download.py --input data/interim/kepler_sample_200pos_200neg.csv --mission Kepler --dry-run
 
-# Test with 5 targets first
-python scripts/download.py --input data/interim/kepler_sample_200pos_200neg.csv --mission Kepler --limit 5
+# Fast smoke test: 5 targets and only quarters 1 & 2
+python scripts/download.py --input data/interim/kepler_sample_200pos_200neg.csv --mission Kepler --limit 5 --quarters 1 2
 
-# Download the full 200+200 sample (automatically skips the 5 already-downloaded targets)
+# Download all quarters for the 200+200 sample (automatically skips already-valid FITS files)
 python scripts/download.py --input data/interim/kepler_sample_200pos_200neg.csv --mission Kepler
+
+# (On GPU machine after validating the pipeline) Download the full 7,587-KOI dataset
+python scripts/download.py --input data/interim/kepler_full_labeled.csv --mission Kepler
 ```
 
 ### C. Incremental Dataset Updates & Failure Retries
