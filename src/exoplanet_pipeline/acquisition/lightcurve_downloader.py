@@ -188,8 +188,35 @@ class LightcurveDownloader:
 
         if dest_path.exists() and not (force or self.storage_config.overwrite_raw):
             # Only replace if existing file failed verification (corrupted/empty)
-            ok_existing, _ = verify_fits_file(dest_path)
+            ok_existing, existing_meta = verify_fits_file(dest_path)
             if ok_existing:
+                if self.storage_config.skip_existing_valid:
+                    file_hash = compute_file_hash(dest_path, self.storage_config.hash_algorithm)
+                    rec = ManifestRecord(
+                        manifest_key=key,
+                        mission=item.mission,
+                        target_id=item.target_id,
+                        planet_ids=planet_ids,
+                        quarter=item.quarter if item.quarter is not None else existing_meta.get("quarter"),
+                        campaign=item.campaign if item.campaign is not None else existing_meta.get("campaign"),
+                        sector=item.sector if item.sector is not None else existing_meta.get("sector"),
+                        author=item.author,
+                        cadence=item.cadence,
+                        observation_id=item.observation_id,
+                        product_filename=dest_path.name,
+                        file_path=self._relative_to_root(dest_path),
+                        file_hash=file_hash,
+                        file_size_bytes=int(existing_meta["file_size_bytes"]),
+                        download_timestamp=datetime.now(timezone.utc).isoformat(),
+                        time_start=existing_meta.get("time_start"),
+                        time_end=existing_meta.get("time_end"),
+                        time_coverage_days=existing_meta.get("time_coverage_days"),
+                        num_cadences=int(existing_meta.get("num_cadences", 0)),
+                        download_status="skipped_existing",
+                        error_message="",
+                        attempt_count=prev_attempts,
+                    )
+                    return DownloadOutcome(record=rec, action="skipped_existing", verified=True)
                 raise PermissionError(
                     f"Refusing to overwrite existing valid raw FITS file without --force: {dest_path}"
                 )
