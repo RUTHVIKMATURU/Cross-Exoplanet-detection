@@ -144,7 +144,7 @@ Do **not** push `data/` to GitHub (`10,000+` binary `.fits` files exceed GitHub 
 tar.exe -a -cf ..\exoplanet_data_transfer.zip data\raw data\interim data\manifests data\metadata
 
 # On GPU PC (after git clone + Option A setup, from inside exoplanet-pipeline/): extract & resume
-tar.exe -xf ..\exoplanet_data_transfer.zip
+tar.exe -xf ..\exoplanet_data_transfer.zip    # On Linux/Ubuntu: unzip ../exoplanet_data_transfer.zip
 python scripts/download.py --input data/interim/kepler_full_labeled.csv --mission Kepler
 ```
 
@@ -165,22 +165,41 @@ python scripts/generate_features.py --mission Kepler
 
 ### G. Export Model-Ready Datasets (1D-CNN, LSTM, XGBoost)
 ```powershell
-# Export 1D-CNN sequences (enable phase_folding & resampling in config/preprocessing.yaml first for full-quarter curves)
+# Source domain (Kepler): target_id-grouped train / val / test splits
+# (For 1D-CNN/LSTM on full-quarter curves, set phase_folding.enabled: true and resampling.enabled: true in config/preprocessing.yaml before running preprocess.py)
 python scripts/export_dataset.py --mission Kepler --model cnn
-
-# Export LSTM sequences or XGBoost split matrices (or all three at once)
 python scripts/export_dataset.py --mission Kepler --model lstm
 python scripts/export_dataset.py --mission Kepler --model xgboost
 python scripts/export_dataset.py --mission Kepler --model all --seed 42
+
+# Target domain (TESS): strictly assigned to split='target_test' for out-of-distribution evaluation
+python scripts/export_dataset.py --mission TESS --model all
 ```
 
-### End-to-End Quick Start Flow
-1. `dataset_ingestor.py` — normalize KOI/TOI catalog and build `kepler_full_labeled.csv` + `kepler_sample_200pos_200neg.csv`
-2. `scripts/download.py` — download untouched raw `.fits` light curves from NASA MAST (`--dry-run` first)
-3. `scripts/preprocess.py` — run YAML-driven quality filtering, detrending, normalization, and optional phase folding/resampling
-4. `scripts/validate.py` — verify FITS/arrays, build quality summary CSV/JSON, and save diagnostic PNG plots
-5. `scripts/generate_features.py` — compute 26 non-leaking numerical light-curve features (CSV + Parquet)
-6. `scripts/export_dataset.py` — create star-disjoint (`target_id`-grouped) splits for 1D-CNN, LSTM, and XGBoost (TESS goes strictly to `target_test`)
+### H. Check Download Progress, Run Tests & Verify GitHub Exclusions
+```powershell
+# Check downloaded target stars, FITS file count, and total size (GB)
+$dirs=(Get-ChildItem data\raw\kepler -Directory -ErrorAction SilentlyContinue).Count; $fits=Get-ChildItem data\raw\kepler -Recurse -Filter *.fits -ErrorAction SilentlyContinue; Write-Host "TARGETS:$dirs FITS:$($fits.Count) SIZE_GB:$([math]::Round(($fits | Measure-Object Length -Sum).Sum/1GB, 3))"
+
+# View latest pipeline log lines
+Get-Content logs\pipeline.log -Tail 20
+
+# Run full offline test suite (44 tests)
+pytest -v
+
+# Verify data/, logs/, and .venv/ are ignored by Git and check GitHub sync
+git status
+git ls-files data/ logs/ .venv/
+git rev-list --left-right --count origin/main...main
+```
+
+### End-to-End Quick Start Order
+1. **Setup:** Create `.venv`, install `requirements.txt`, and install editable package (`pip install --no-deps -e .`).
+2. **Ingest (`dataset_ingestor.py`):** Build `kepler_full_labeled.csv` + `kepler_sample_200pos_200neg.csv`.
+3. **Download (`scripts/download.py`):** Preview with `--dry-run`, smoke-test with `--limit 5`, then run full sample/catalog (resume anytime by re-running the same command; retry failures with `scripts/update_dataset.py --retry-failed`).
+4. **Preprocess (`scripts/preprocess.py`):** Clean, detrend, normalize, and optionally phase-fold/resample.
+5. **Validate (`scripts/validate.py`):** Verify FITS integrity, quality metrics, and diagnostic plots.
+6. **Features & Export (`scripts/generate_features.py`, `scripts/export_dataset.py`):** Generate 26 non-leaking features and export target-disjoint splits for **1D-CNN**, **LSTM**, and **XGBoost** (`Kepler` → train/val/test, `TESS` → `target_test`).
 
 ---
 
@@ -191,10 +210,16 @@ The repository [`.gitignore`](file:///d:/Major%20Project/Dataset_Creation_Traini
 - **Shared on GitHub:** `src/`, `scripts/`, `tests/`, `config/`, `notebooks/`, `README.md`, `requirements.txt`, `pyproject.toml`, `.gitignore`, and `.gitkeep` folder placeholders.
 - **Ignored (kept local only):** `.venv/`, `data/raw/`, `data/interim/`, `data/processed/`, `data/features/`, `data/metadata/`, `data/manifests/`, `logs/*.log*`, `__pycache__/`, `*.egg-info/`, `.pytest_cache/`, `*.fits`, `*.parquet`, `*.npy`, `*.npz`.
 
-### How to Push Updates to GitHub
+### How to Pull & Push Code Updates on GitHub
 ```powershell
 cd "d:\Major Project\Dataset_Creation_Training\exoplanet-pipeline"
+
+# Pull latest code on another/GPU machine
+git pull origin main
+
+# Verify data/ and .venv/ are excluded, then push code changes
 git status
+git ls-files data/ logs/ .venv/
 git add .
 git commit -m "Describe your update"
 git push origin main
@@ -221,4 +246,4 @@ git push origin main
 - [x] **Phase 5:** Independent preprocessing modules (`lightcurve_data.py`, `quality_filter.py`, `missing_values.py`, `outlier_removal.py`, `detrending.py`, `normalization.py`, `phase_folding.py`, `resampling.py`, `pipeline.py`, `scripts/preprocess.py`).
 - [x] **Phase 6:** Data validation, quality reports, and diagnostic visualizations (`data_validator.py`, `quality_report.py`, `lightcurve_plotter.py`, `scripts/validate.py`).
 - [x] **Phase 7:** Feature extraction & CNN/LSTM/XGBoost exports with target-grouped splits (`feature_extractor.py`, `metadata_exporter.py`, `sequence_exporter.py`, `feature_exporter.py`, `scripts/generate_features.py`, `scripts/export_dataset.py`).
-- [x] **Phase 8:** Full offline synthetic test suite (`43` tests) and populated interactive notebooks (`notebooks/01`–`04`).
+- [x] **Phase 8:** Full offline synthetic test suite (`44` tests) and populated interactive notebooks (`notebooks/01`–`04`).
