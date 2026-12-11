@@ -120,10 +120,32 @@ python scripts/download.py --input data/interim/kepler_sample_200pos_200neg.csv 
 python scripts/download.py --input data/interim/kepler_full_labeled.csv --mission Kepler
 ```
 
-### C. Incremental Dataset Updates & Failure Retries
+### C. Incremental Dataset Updates, Resuming & Failure Retries
+Downloads checkpoint `data/manifests/kepler_manifest.csv` and `data/metadata/kepler_targets_metadata.csv` every `5` targets (and on exit). If a download stops or is interrupted, **run the exact same `download.py` command again**—it automatically skips/adopts valid `.fits` files already on disk:
 ```powershell
+# Resume 200+200 sample download from the last checkpoint
+python scripts/download.py --input data/interim/kepler_sample_200pos_200neg.csv --mission Kepler
+
+# Resume full 7,587-KOI download from the last checkpoint (also skips completed 200+200 targets)
+python scripts/download.py --input data/interim/kepler_full_labeled.csv --mission Kepler
+
+# Retry only failed targets/files from previous runs
 python scripts/update_dataset.py --mission Kepler --retry-failed
+
+# Force re-download for one specific target star
 python scripts/update_dataset.py --mission Kepler --target-id 10797460 --force
+```
+
+### C2. Moving Partially Downloaded Data to Another / GPU System
+Do **not** push `data/` to GitHub (`10,000+` binary `.fits` files exceed GitHub limits). Instead, archive `data/` (use fast/store compression since `.fits` files don't compress much), transfer via **USB drive** or **Google Drive / OneDrive**, extract into the cloned repo on the GPU machine, and resume:
+
+```powershell
+# On source PC (from inside exoplanet-pipeline/): create zip of downloaded data + manifests
+tar.exe -a -cf ..\exoplanet_data_transfer.zip data\raw data\interim data\manifests data\metadata
+
+# On GPU PC (after git clone + Option A setup, from inside exoplanet-pipeline/): extract & resume
+tar.exe -xf ..\exoplanet_data_transfer.zip
+python scripts/download.py --input data/interim/kepler_full_labeled.csv --mission Kepler
 ```
 
 ### D. Preprocess Downloaded Light Curves (YAML-Driven)
