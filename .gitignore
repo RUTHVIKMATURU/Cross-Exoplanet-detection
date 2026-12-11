@@ -67,5 +67,9 @@ notebooks/.ipynb_checkpoints/
 *.npz
 *.pkl
 *.joblib
+*.zip
+*.tar
+*.tar.gz
+*.7z
 .env
 *.secrets.yaml
