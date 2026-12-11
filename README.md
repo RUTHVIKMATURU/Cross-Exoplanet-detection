@@ -44,38 +44,43 @@ Your downloaded NASA Exoplanet Archive KOI cumulative table is located one level
 
 ---
 
-## 3. Complete Setup Guide (Local Windows & Remote College GPU Machine)
+## 3. Complete Windows Setup Guide (Laptop & College GPU PC)
 
 ### Prerequisites
+- **Windows 10 / 11** with **PowerShell**
 - **Python 3.11+** (verified on Python `3.13.17`)
-- **Git** (verified `git 2.51.0`)
+- **Git for Windows** (verified `git 2.51.0`)
 
-### Option A: Fresh Setup on a College / Remote GPU Machine (Recommended for Downloading & Training)
-Because full Kepler `.fits` light curves take tens of GB, **download the dataset directly on the GPU machine** instead of downloading on a laptop and transferring gigabytes over Remote Desktop:
+### Option A: Fresh Setup on College Windows GPU PC (Via Remote Desktop)
+Because full Kepler `.fits` light curves take tens of GB (`~42–44 GB`), **download the full dataset directly on the Windows GPU PC** (or transfer your existing `data/` zip via USB / Google Drive / OneDrive) instead of transferring gigabytes over Remote Desktop clipboard:
 
 ```powershell
 # 1. Clone the repository
 git clone https://github.com/RUTHVIKMATURU/Cross-Exoplanet-detection.git exoplanet-pipeline
 cd exoplanet-pipeline
 
-# 2. Place cumulative_2026.11.28_23.06.50.csv one folder above exoplanet-pipeline/
+# 2. Place cumulative_2026.11.28_23.06.50.csv one folder above exoplanet-pipeline\
 #    (or pass its path directly to dataset_ingestor --input <path>)
 
-# 3. Create & activate virtual environment
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1      # On Linux/Ubuntu: source .venv/bin/activate
+# 3. Allow PowerShell script activation (run once if Activate.ps1 is blocked)
+Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
 
-# 4. Install dependencies & editable package
+# 4. Create & activate virtual environment
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
+# 5. Install dependencies & editable package
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 pip install --no-deps -e .
 
-# 5. Verify setup & generate interim catalogs (full + 200/200 sample)
+# 6. Verify config & offline tests, then generate interim catalogs (full + 200/200 sample)
+python -m exoplanet_pipeline.config
 pytest
 python -m exoplanet_pipeline.acquisition.dataset_ingestor --input "..\cumulative_2026.11.28_23.06.50.csv" --mission Kepler --sample-pos 200 --sample-neg 200
 ```
 
-### Option B: Existing Local Windows Workspace Setup
+### Option B: Existing Local Windows Laptop Setup
 ```powershell
 cd "d:\Major Project\Dataset_Creation_Training\exoplanet-pipeline"
 python -m venv .venv
@@ -136,15 +141,15 @@ python scripts/update_dataset.py --mission Kepler --retry-failed
 python scripts/update_dataset.py --mission Kepler --target-id 10797460 --force
 ```
 
-### C2. Moving Partially Downloaded Data to Another / GPU System
-Do **not** push `data/` to GitHub (`10,000+` binary `.fits` files exceed GitHub limits). Instead, archive `data/` (use fast/store compression since `.fits` files don't compress much), transfer via **USB drive** or **Google Drive / OneDrive**, extract into the cloned repo on the GPU machine, and resume:
+### C2. Moving Partially Downloaded Data to Another Windows / GPU PC
+Do **not** push `data/` or `.zip` files to GitHub (`10,000+` binary `.fits` files exceed GitHub limits). Instead, archive `data\` with Windows `tar.exe`, transfer via **USB drive** or **Google Drive / OneDrive**, extract into the cloned repo on the Windows GPU PC, and resume:
 
 ```powershell
-# On source PC (from inside exoplanet-pipeline/): create zip of downloaded data + manifests
+# On source Windows PC (from inside exoplanet-pipeline\): create zip of downloaded data + manifests
 tar.exe -a -cf ..\exoplanet_data_transfer.zip data\raw data\interim data\manifests data\metadata
 
-# On GPU PC (after git clone + Option A setup, from inside exoplanet-pipeline/): extract & resume
-tar.exe -xf ..\exoplanet_data_transfer.zip    # On Linux/Ubuntu: unzip ../exoplanet_data_transfer.zip
+# On destination Windows GPU PC (after Option A setup, from inside exoplanet-pipeline\): extract & resume
+tar.exe -xf ..\exoplanet_data_transfer.zip
 python scripts/download.py --input data/interim/kepler_full_labeled.csv --mission Kepler
 ```
 
@@ -176,8 +181,11 @@ python scripts/export_dataset.py --mission Kepler --model all --seed 42
 python scripts/export_dataset.py --mission TESS --model all
 ```
 
-### H. Check Download Progress, Run Tests & Verify GitHub Exclusions
+### H. Check Free Space, Download Progress, Tests & GitHub Exclusions (PowerShell)
 ```powershell
+# Check free disk space on drive D: (or change D to C)
+Get-PSDrive D | Select-Object Name, @{N='FreeGB';E={[math]::Round($_.Free/1GB, 2)}}
+
 # Check downloaded target stars, FITS file count, and total size (GB)
 $dirs=(Get-ChildItem data\raw\kepler -Directory -ErrorAction SilentlyContinue).Count; $fits=Get-ChildItem data\raw\kepler -Recurse -Filter *.fits -ErrorAction SilentlyContinue; Write-Host "TARGETS:$dirs FITS:$($fits.Count) SIZE_GB:$([math]::Round(($fits | Measure-Object Length -Sum).Sum/1GB, 3))"
 
@@ -187,7 +195,7 @@ Get-Content logs\pipeline.log -Tail 20
 # Run full offline test suite (44 tests)
 pytest -v
 
-# Verify data/, logs/, and .venv/ are ignored by Git and check GitHub sync
+# Verify data/, logs/, archives, and .venv/ are ignored by Git and check GitHub sync
 git status
 git ls-files data/ logs/ .venv/
 git rev-list --left-right --count origin/main...main
@@ -208,7 +216,7 @@ git rev-list --left-right --count origin/main...main
 The repository [`.gitignore`](file:///d:/Major%20Project/Dataset_Creation_Training/exoplanet-pipeline/.gitignore) ensures large datasets, local environments, and logs are **never pushed to GitHub**, while preserving the empty folder layout via `.gitkeep` files:
 
 - **Shared on GitHub:** `src/`, `scripts/`, `tests/`, `config/`, `notebooks/`, `README.md`, `requirements.txt`, `pyproject.toml`, `.gitignore`, and `.gitkeep` folder placeholders.
-- **Ignored (kept local only):** `.venv/`, `data/raw/`, `data/interim/`, `data/processed/`, `data/features/`, `data/metadata/`, `data/manifests/`, `logs/*.log*`, `__pycache__/`, `*.egg-info/`, `.pytest_cache/`, `*.fits`, `*.parquet`, `*.npy`, `*.npz`.
+- **Ignored (kept local only):** `.venv/`, `data/raw/`, `data/interim/`, `data/processed/`, `data/features/`, `data/metadata/`, `data/manifests/`, `logs/*.log*`, `__pycache__/`, `*.egg-info/`, `.pytest_cache/`, `*.fits`, `*.parquet`, `*.npy`, `*.npz`, `*.zip`, `*.tar`, `*.tar.gz`, `*.7z`.
 
 ### How to Pull & Push Code Updates on GitHub
 ```powershell
