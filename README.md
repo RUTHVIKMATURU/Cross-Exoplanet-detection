@@ -99,9 +99,14 @@ pytest
 
 ---
 
-## 4. Common Commands
+## 4. Recommended Pipeline Commands (Windows PowerShell — In Execution Order)
 
-### A. Ingest Catalog & Generate Full + 200/200 Sample Datasets
+Activate `.venv` before running any command below:
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+### Step 1: Ingest Catalog & Generate Full + `200+200` Sample Datasets
 ```powershell
 python -m exoplanet_pipeline.acquisition.dataset_ingestor `
   --input "..\cumulative_2026.11.28_23.06.50.csv" `
@@ -110,80 +115,65 @@ python -m exoplanet_pipeline.acquisition.dataset_ingestor `
   --sample-neg 200
 ```
 
-### B. Preview (`--dry-run`) and Download Light Curves from NASA MAST
+### Step 2: Download or Resume Light Curves (`Kepler`)
+Downloads use fast STScI HTTP + parallel workers and checkpoint `data/manifests/kepler_manifest.csv` and `data/metadata/kepler_targets_metadata.csv` every `5` targets. If interrupted, **run the same command again**—completed stars are fast-skipped automatically:
 ```powershell
-# Preview what will be downloaded for the 200+200 pilot sample
-python scripts/download.py --input data/interim/kepler_sample_200pos_200neg.csv --mission Kepler --dry-run
+# Recommended first: download the balanced 200+200 pilot sample (393 stars)
+python scripts/download.py --input data/interim/kepler_sample_200pos_200neg.csv --mission Kepler --workers 8
 
-# Fast smoke test: 5 targets and only quarters 1 & 2
-python scripts/download.py --input data/interim/kepler_sample_200pos_200neg.csv --mission Kepler --limit 5 --quarters 1 2
+# Download or resume the full 7,587-KOI dataset (automatically skips completed 200+200 stars)
+python scripts/download.py --input data/interim/kepler_full_labeled.csv --mission Kepler --workers 8
 
-# Download all quarters for the 200+200 sample (fast STScI HTTP + 6 concurrent workers by default)
-python scripts/download.py --input data/interim/kepler_sample_200pos_200neg.csv --mission Kepler
+# Retry any failed targets/files after a run finishes
+python scripts/update_dataset.py --mission Kepler --retry-failed
+```
 
-# (On GPU machine) Download the full 7,587-KOI dataset (fast-skips completed stars; raise --workers 8 on fast campus internet)
+### Step 3: Transfer Downloaded Data to Another Windows / GPU PC
+Do **not** push `data/` or `.zip` files to GitHub. Archive the `data\` folders on your source PC, move the zip via **USB drive** or **Google Drive / OneDrive**, extract on the Windows GPU PC, and resume:
+```powershell
+# On source Windows PC (from inside exoplanet-pipeline\): create archive
+tar.exe -a -cf ..\exoplanet_data_transfer.zip data\raw data\interim data\manifests data\metadata
+
+# On destination Windows GPU PC (after Step 3 Option A setup, from inside exoplanet-pipeline\): extract & resume
+tar.exe -xf ..\exoplanet_data_transfer.zip
 python scripts/download.py --input data/interim/kepler_full_labeled.csv --mission Kepler --workers 8
 ```
 
-### C. Incremental Dataset Updates, Resuming & Failure Retries
-Downloads checkpoint `data/manifests/kepler_manifest.csv` and `data/metadata/kepler_targets_metadata.csv` every `5` targets (and on exit). If a download stops or is interrupted, **run the exact same `download.py` command again**—it automatically skips/adopts valid `.fits` files already on disk:
+### Step 4: Preprocess Light Curves (YAML-Driven)
+> For **1D-CNN / LSTM** sequence export on full-quarter Kepler light curves, set `phase_folding.enabled: true` and `resampling.enabled: true` in [config/preprocessing.yaml](file:///d:/Major%20Project/Dataset_Creation_Training/exoplanet-pipeline/config/preprocessing.yaml) before running this step.
 ```powershell
-# Resume 200+200 sample download from the last checkpoint
-python scripts/download.py --input data/interim/kepler_sample_200pos_200neg.csv --mission Kepler
-
-# Resume full 7,587-KOI download from the last checkpoint (also skips completed 200+200 targets)
-python scripts/download.py --input data/interim/kepler_full_labeled.csv --mission Kepler
-
-# Retry only failed targets/files from previous runs
-python scripts/update_dataset.py --mission Kepler --retry-failed
-
-# Force re-download for one specific target star
-python scripts/update_dataset.py --mission Kepler --target-id 10797460 --force
-```
-
-### C2. Moving Partially Downloaded Data to Another Windows / GPU PC
-Do **not** push `data/` or `.zip` files to GitHub (`10,000+` binary `.fits` files exceed GitHub limits). Instead, archive `data\` with Windows `tar.exe`, transfer via **USB drive** or **Google Drive / OneDrive**, extract into the cloned repo on the Windows GPU PC, and resume:
-
-```powershell
-# On source Windows PC (from inside exoplanet-pipeline\): create zip of downloaded data + manifests
-tar.exe -a -cf ..\exoplanet_data_transfer.zip data\raw data\interim data\manifests data\metadata
-
-# On destination Windows GPU PC (after Option A setup, from inside exoplanet-pipeline\): extract & resume
-tar.exe -xf ..\exoplanet_data_transfer.zip
-python scripts/download.py --input data/interim/kepler_full_labeled.csv --mission Kepler
-```
-
-### D. Preprocess Downloaded Light Curves (YAML-Driven)
-```powershell
+# Pilot 200+200 sample (~minutes)
 python scripts/preprocess.py --mission Kepler --input data/interim/kepler_sample_200pos_200neg.csv
+
+# Full dataset (run once full download completes)
+python scripts/preprocess.py --mission Kepler --input data/interim/kepler_full_labeled.csv
 ```
 
-### E. Validate Datasets & Generate Quality Reports + Plots
+### Step 5: Validate Dataset & Generate Quality Reports + Plots
 ```powershell
-python scripts/validate.py --mission Kepler --input data/interim/kepler_sample_200pos_200neg.csv --verify-fits
+# Pilot 200+200 sample
+python scripts/validate.py --mission Kepler --input data/interim/kepler_sample_200pos_200neg.csv
+
+# Full dataset
+python scripts/validate.py --mission Kepler --input data/interim/kepler_full_labeled.csv
 ```
 
-### F. Extract Non-Leaking Tabular Features (XGBoost)
+### Step 6: Extract Features & Export Model-Ready Splits (1D-CNN, LSTM, XGBoost)
+Train/val/test splitting (`target_id`-grouped, zero star-level leakage) runs automatically inside `export_dataset.py`:
 ```powershell
+# Compute 26 non-leaking tabular features (CSV + Parquet)
 python scripts/generate_features.py --mission Kepler
-```
 
-### G. Export Model-Ready Datasets (1D-CNN, LSTM, XGBoost)
-```powershell
-# Source domain (Kepler): target_id-grouped train / val / test splits
-# (For 1D-CNN/LSTM on full-quarter curves, set phase_folding.enabled: true and resampling.enabled: true in config/preprocessing.yaml before running preprocess.py)
-python scripts/export_dataset.py --mission Kepler --model cnn
-python scripts/export_dataset.py --mission Kepler --model lstm
-python scripts/export_dataset.py --mission Kepler --model xgboost
+# Export Kepler train / val / test datasets for 1D-CNN, LSTM, and XGBoost
 python scripts/export_dataset.py --mission Kepler --model all --seed 42
 
-# Target domain (TESS): strictly assigned to split='target_test' for out-of-distribution evaluation
+# Export TESS strictly as independent target-domain evaluation split (split='target_test')
 python scripts/export_dataset.py --mission TESS --model all
 ```
 
-### H. Check Free Space, Download Progress, Tests & GitHub Exclusions (PowerShell)
+### Step 7: Monitoring, Tests & GitHub Verification (PowerShell)
 ```powershell
-# Check free disk space on drive D: (or change D to C)
+# Check free disk space on drive D: (change D to C if needed)
 Get-PSDrive D | Select-Object Name, @{N='FreeGB';E={[math]::Round($_.Free/1GB, 2)}}
 
 # Check downloaded target stars, FITS file count, and total size (GB)
@@ -192,22 +182,14 @@ $dirs=(Get-ChildItem data\raw\kepler -Directory -ErrorAction SilentlyContinue).C
 # View latest pipeline log lines
 Get-Content logs\pipeline.log -Tail 20
 
-# Run full offline test suite (44 tests)
+# Run full offline test suite (45 tests)
 pytest -v
 
-# Verify data/, logs/, archives, and .venv/ are ignored by Git and check GitHub sync
+# Verify data/, logs/, archives, and .venv/ are ignored by Git and synced with GitHub
 git status
 git ls-files data/ logs/ .venv/
 git rev-list --left-right --count origin/main...main
 ```
-
-### End-to-End Quick Start Order
-1. **Setup:** Create `.venv`, install `requirements.txt`, and install editable package (`pip install --no-deps -e .`).
-2. **Ingest (`dataset_ingestor.py`):** Build `kepler_full_labeled.csv` + `kepler_sample_200pos_200neg.csv`.
-3. **Download (`scripts/download.py`):** Preview with `--dry-run`, smoke-test with `--limit 5`, then run full sample/catalog (resume anytime by re-running the same command; retry failures with `scripts/update_dataset.py --retry-failed`).
-4. **Preprocess (`scripts/preprocess.py`):** Clean, detrend, normalize, and optionally phase-fold/resample.
-5. **Validate (`scripts/validate.py`):** Verify FITS integrity, quality metrics, and diagnostic plots.
-6. **Features & Export (`scripts/generate_features.py`, `scripts/export_dataset.py`):** Generate 26 non-leaking features and export target-disjoint splits for **1D-CNN**, **LSTM**, and **XGBoost** (`Kepler` → train/val/test, `TESS` → `target_test`).
 
 ---
 
@@ -218,16 +200,13 @@ The repository [`.gitignore`](file:///d:/Major%20Project/Dataset_Creation_Traini
 - **Shared on GitHub:** `src/`, `scripts/`, `tests/`, `config/`, `notebooks/`, `README.md`, `requirements.txt`, `pyproject.toml`, `.gitignore`, and `.gitkeep` folder placeholders.
 - **Ignored (kept local only):** `.venv/`, `data/raw/`, `data/interim/`, `data/processed/`, `data/features/`, `data/metadata/`, `data/manifests/`, `logs/*.log*`, `__pycache__/`, `*.egg-info/`, `.pytest_cache/`, `*.fits`, `*.parquet`, `*.npy`, `*.npz`, `*.zip`, `*.tar`, `*.tar.gz`, `*.7z`.
 
-### How to Pull & Push Code Updates on GitHub
+### Pull & Push Code Updates on GitHub
 ```powershell
-cd "d:\Major Project\Dataset_Creation_Training\exoplanet-pipeline"
-
-# Pull latest code on another/GPU machine
+# Pull latest code on the college GPU PC
 git pull origin main
 
-# Verify data/ and .venv/ are excluded, then push code changes
+# Push local code changes (after verifying git ls-files data/ logs/ .venv/ shows only .gitkeep)
 git status
-git ls-files data/ logs/ .venv/
 git add .
 git commit -m "Describe your update"
 git push origin main
@@ -238,10 +217,10 @@ git push origin main
 ## 6. Troubleshooting (Windows)
 
 - **PowerShell `Activate.ps1` blocked:** Run `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser`.
-- **`ModuleNotFoundError: exoplanet_pipeline`:** Activate `.venv` and run `pip install --no-deps -e .` from inside `exoplanet-pipeline/`.
+- **`ModuleNotFoundError: exoplanet_pipeline`:** Activate `.venv` and run `pip install --no-deps -e .` from inside `exoplanet-pipeline\`.
 - **Unicode errors in logs:** Rotating file logs explicitly write UTF-8 (`encoding="utf-8"`).
-- **Full-quarter sequence export guard:** `config/preprocessing.yaml` sets `phase_folding.enabled: false` by default so un-folded ~90-day Kepler quarters aren't blindly crushed to 2048 steps. Enable `phase_folding.enabled: true` (and `resampling.enabled: true`) before exporting phase-folded CNN/LSTM sequences.
-- **Large download caution:** Downloading all Kepler quarters for all `8,214` stars in the full catalog requires tens of GB and many hours. Always validate your pipeline on `data/interim/kepler_sample_200pos_200neg.csv` first.
+- **Full-quarter sequence export guard:** `config/preprocessing.yaml` sets `phase_folding.enabled: false` by default so un-folded ~90-day Kepler quarters aren't blindly crushed to `1024` steps. Enable `phase_folding.enabled: true` (and `resampling.enabled: true`) before running `preprocess.py` for CNN/LSTM sequence exports.
+- **Large download caution:** Downloading all Kepler quarters for the full catalog (`~6,641` targets) requires ~`43 GB`. Validate your end-to-end training workflow on `data/interim/kepler_sample_200pos_200neg.csv` first.
 
 ---
 
@@ -249,9 +228,9 @@ git push origin main
 
 - [x] **Phase 1:** Project structure, YAML configurations, typed config validation, run snapshots, rotating logging, packaging (`pyproject.toml`, `requirements.txt`), and tests.
 - [x] **Phase 2:** Dataset ingestion & target ID mapping (`target_mapper.py`, `dataset_ingestor.py`, mapping & unresolved-target reports, full + 200/200 sample preparation).
-- [x] **Phase 3:** Lightkurve & NASA MAST download manager (`mast_client.py`, `lightcurve_downloader.py`, `download_manager.py`, `scripts/download.py`).
+- [x] **Phase 3:** Lightkurve & NASA MAST / STScI download manager (`mast_client.py`, `lightcurve_downloader.py`, `download_manager.py`, `scripts/download.py`).
 - [x] **Phase 4:** Persistent manifest, caching, duplicate detection, and incremental updates (`manifest.py`, `metadata_store.py`, `dataset_registry.py`, `scripts/update_dataset.py`).
 - [x] **Phase 5:** Independent preprocessing modules (`lightcurve_data.py`, `quality_filter.py`, `missing_values.py`, `outlier_removal.py`, `detrending.py`, `normalization.py`, `phase_folding.py`, `resampling.py`, `pipeline.py`, `scripts/preprocess.py`).
 - [x] **Phase 6:** Data validation, quality reports, and diagnostic visualizations (`data_validator.py`, `quality_report.py`, `lightcurve_plotter.py`, `scripts/validate.py`).
 - [x] **Phase 7:** Feature extraction & CNN/LSTM/XGBoost exports with target-grouped splits (`feature_extractor.py`, `metadata_exporter.py`, `sequence_exporter.py`, `feature_exporter.py`, `scripts/generate_features.py`, `scripts/export_dataset.py`).
-- [x] **Phase 8:** Full offline synthetic test suite (`44` tests) and populated interactive notebooks (`notebooks/01`–`04`).
+- [x] **Phase 8:** Full offline synthetic test suite (`45` tests) and populated interactive notebooks (`notebooks/01`–`04`).
