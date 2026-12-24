@@ -158,12 +158,9 @@ python scripts/validate.py --mission Kepler --input data/interim/kepler_sample_2
 python scripts/validate.py --mission Kepler --input data/interim/kepler_full_labeled.csv
 ```
 
-### Step 6: Extract Features & Export Model-Ready Splits (1D-CNN, LSTM, XGBoost)
-Train/val/test splitting (`target_id`-grouped, zero star-level leakage) runs automatically inside `export_dataset.py`:
+### Step 6: Export Model-Ready Splits (1D-CNN, LSTM, XGBoost)
+`export_dataset.py` automatically extracts the 26 non-leaking XGBoost features, builds CNN/LSTM sequences, and assigns `target_id`-grouped `train` / `val` / `test` splits with zero star-level leakage (you do **not** need to run `generate_features.py` separately):
 ```powershell
-# Compute 26 non-leaking tabular features (CSV + Parquet)
-python scripts/generate_features.py --mission Kepler
-
 # Export Kepler train / val / test datasets for 1D-CNN, LSTM, and XGBoost
 python scripts/export_dataset.py --mission Kepler --model all --seed 42
 
