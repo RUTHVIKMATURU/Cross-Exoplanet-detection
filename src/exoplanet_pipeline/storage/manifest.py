@@ -214,6 +214,25 @@ class DownloadManifest:
     def get(self, manifest_key: str) -> dict[str, Any] | None:
         return self._records.get(manifest_key)
 
+    def get_records_for_target(self, target_id: str) -> list[dict[str, Any]]:
+        """Return all manifest records belonging to a target_id."""
+        tid = str(target_id).strip()
+        return [r for r in self._records.values() if str(r.get("target_id", "")).strip() == tid]
+
+    def find_by_target_filename(self, mission: str, target_id: str, product_filename: str) -> dict[str, Any] | None:
+        """Find an existing manifest record by (mission, target_id, product_filename)."""
+        m_low = mission.strip().lower()
+        tid = str(target_id).strip()
+        fname = str(product_filename).strip()
+        for rec in self._records.values():
+            if (
+                str(rec.get("mission", "")).strip().lower() == m_low
+                and str(rec.get("target_id", "")).strip() == tid
+                and str(rec.get("product_filename", "")).strip() == fname
+            ):
+                return rec
+        return None
+
     def get_known_target_ids(self) -> set[str]:
         return {
             str(r["target_id"])

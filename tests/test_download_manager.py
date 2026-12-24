@@ -200,3 +200,55 @@ def test_adopts_valid_disk_fits_missing_from_manifest(tmp_path: Path) -> None:
     assert summary.files_downloaded == 0
     assert download_calls == []
     assert len(DownloadManifest(proj / "data" / "manifests" / "kepler_manifest.csv").to_dataframe()) == 1
+
+
+def test_parallel_workers_and_fast_skip_completed(tmp_path: Path) -> None:
+    """Verify multi-worker download and fast-skip avoiding search calls on completed targets."""
+    proj = _make_project_copy(tmp_path)
+    cfg = load_config(project_root=proj)
+    cfg.ensure_directories()
+
+    catalog = proj / "koi_multi.csv"
+    catalog.write_text(
+        "kepid,kepoi_name,koi_disposition,koi_period,koi_time0bk,koi_duration\n"
+        "10797460,K00752.01,CONFIRMED,9.488,170.5,2.9\n"
+        "10848459,K00754.01,FALSE POSITIVE,1.737,170.3,2.4\n",
+        encoding="utf-8",
+    )
+    search_calls: list[str] = []
+
+    def fake_search(target: str, **kwargs) -> list[SearchResultItem]:
+        search_calls.append(target)
+        tid = target.split()[-1]
+        return [
+            SearchResultItem("Kepler", tid, target, q, None, None, "Kepler", "long", 1800.0, f"obs_{tid}_{q}", f"kplr{tid}_q{q}.fits")
+            for q in (1, 2, 3)
+        ]
+
+    def fake_download(item: SearchResultItem, staging_dir: Path) -> Path:
+        return _create_fits(staging_dir / item.product_filename, quarter=item.quarter or 1, seed_offset=float(item.target_id) * 1e-9 + (item.quarter or 0) * 1e-5)
+
+    manager = DownloadManager(
+        config=cfg,
+        mast_client=MastClient(network_config=cfg.download.network, search_backend=fake_search, sleep_fn=lambda _: None),
+        downloader=LightcurveDownloader(
+            project_root=proj,
+            raw_mission_dir=cfg.get_mission_raw_dir("Kepler"),
+            network_config=cfg.download.network,
+            storage_config=cfg.download.storage,
+            download_backend=fake_download,
+            sleep_fn=lambda _: None,
+        ),
+    )
+
+    s1 = manager.run(mission="Kepler", input_path=catalog, show_progress=False, workers=4)
+    assert s1.files_downloaded == 6
+    assert s1.targets_succeeded == 2
+    assert len(search_calls) == 2
+
+    # Second run fast-skips completed targets without calling search_backend again
+    search_calls.clear()
+    s2 = manager.run(mission="Kepler", input_path=catalog, show_progress=False, workers=4, fast_skip_completed=True)
+    assert s2.files_skipped_existing == 6
+    assert s2.files_downloaded == 0
+    assert search_calls == []

@@ -68,6 +68,9 @@ class MetadataStore:
         row["last_updated_utc"] = datetime.now(timezone.utc).isoformat()
         self._targets[tid] = row
 
+    def get_target(self, target_id: str) -> dict[str, Any] | None:
+        return self._targets.get(str(target_id).strip())
+
     def get_known_target_ids(self) -> set[str]:
         return set(self._targets.keys())
 

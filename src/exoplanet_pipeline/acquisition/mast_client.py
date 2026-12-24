@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -15,6 +16,19 @@ logger = get_logger(__name__)
 _QUARTER_RE = re.compile(r"Quarter\s+(\d+)", re.IGNORECASE)
 _CAMPAIGN_RE = re.compile(r"Campaign\s+(\d+)", re.IGNORECASE)
 _SECTOR_RE = re.compile(r"Sector\s+(\d+)", re.IGNORECASE)
+_KEPLER_ARCHIVE_BASE = "https://archive.stsci.edu/pub/kepler/lightcurves"
+_THREAD_LOCAL = threading.local()
+
+
+def get_http_session():
+    """Return a per-thread pooled requests.Session for fast keep-alive HTTP transfers."""
+    sess = getattr(_THREAD_LOCAL, "session", None)
+    if sess is None:
+        import requests
+
+        sess = requests.Session()
+        _THREAD_LOCAL.session = sess
+    return sess
 
 
 @dataclass
@@ -33,6 +47,7 @@ class SearchResultItem:
     observation_id: str
     product_filename: str
     raw_item: Any = None
+    download_url: str = ""
 
 
 def retry_with_backoff(
@@ -108,17 +123,96 @@ def _default_lightkurve_search(**kwargs: Any) -> Any:
 
 
 class MastClient:
-    """Queries NASA MAST via Lightkurve for Kepler and TESS light-curve products."""
+    """Queries NASA MAST via Lightkurve (with fast STScI archive listing for Kepler)."""
 
     def __init__(
         self,
         network_config: NetworkConfig | None = None,
         search_backend: Callable[..., Any] | None = None,
         sleep_fn: Callable[[float], None] = time.sleep,
+        prefer_direct_kepler_archive: bool = True,
     ) -> None:
         self.network_config = network_config or NetworkConfig()
+        self._has_custom_backend = search_backend is not None
         self._search_backend = search_backend or _default_lightkurve_search
         self._sleep_fn = sleep_fn
+        self.prefer_direct_kepler_archive = prefer_direct_kepler_archive
+
+    def _search_kepler_archive_direct(
+        self,
+        target_id: str,
+        target_query: str,
+        mission_cfg: MissionDownloadConfig,
+    ) -> list[SearchResultItem] | None:
+        """Fetch official Kepler FITS product listing directly from archive.stsci.edu (~1s/star)."""
+        if not target_id.isdigit():
+            return None
+        kepid9 = target_id.zfill(9)
+        dir_url = f"{_KEPLER_ARCHIVE_BASE}/{kepid9[:4]}/{kepid9}/"
+
+        cad = (mission_cfg.cadence or "long").strip().lower()
+        if cad == "long":
+            suffix_re = r"_llc\.fits"
+            exptime_val: float | None = 1800.0
+        elif cad == "short":
+            suffix_re = r"_slc\.fits"
+            exptime_val = 60.0
+        elif cad == "any":
+            suffix_re = r"_(?:llc|slc)\.fits"
+            exptime_val = None
+        else:
+            return None
+
+        pattern = re.compile(rf"(kplr{re.escape(kepid9)}-(\d+){suffix_re})", re.IGNORECASE)
+        timeout_s = max(10, int(self.network_config.timeout_seconds))
+
+        def _fetch_listing() -> str | None:
+            resp = get_http_session().get(dir_url, timeout=timeout_s)
+            if resp.status_code == 404:
+                return ""
+            resp.raise_for_status()
+            return resp.text
+
+        try:
+            html = retry_with_backoff(
+                fn=_fetch_listing,
+                max_retries=self.network_config.max_retries,
+                base_seconds=self.network_config.backoff_base_seconds,
+                max_seconds=self.network_config.backoff_max_seconds,
+                operation_name=f"STScI archive listing ({target_query})",
+                sleep_fn=self._sleep_fn,
+            )
+        except Exception as exc:
+            logger.debug("Direct STScI listing failed for %s (%s); falling back to MAST", target_query, exc)
+            return None
+
+        if html == "":
+            return []
+
+        items: list[SearchResultItem] = []
+        seen: set[str] = set()
+        for fname, ts_token in pattern.findall(html):
+            if fname in seen:
+                continue
+            seen.add(fname)
+            items.append(
+                SearchResultItem(
+                    mission="Kepler",
+                    target_id=str(target_id),
+                    target_name=target_query,
+                    quarter=None,  # Extracted from primary FITS header during verification
+                    campaign=None,
+                    sector=None,
+                    author=mission_cfg.author,
+                    cadence=mission_cfg.cadence,
+                    exptime=exptime_val,
+                    observation_id=ts_token,
+                    product_filename=fname,
+                    raw_item=None,
+                    download_url=f"{dir_url}{fname}",
+                )
+            )
+        return sorted(items, key=lambda x: x.product_filename)
 
     def search_lightcurves(
         self,
@@ -130,6 +224,23 @@ class MastClient:
         mission_norm = mission.strip().lower()
         prefix = "KIC" if mission_norm == "kepler" else "TIC"
         target_query = f"{prefix} {target_id}"
+
+        # Fast path for Kepler full-quarter downloads using official STScI archive directory listing
+        if (
+            not self._has_custom_backend
+            and self.prefer_direct_kepler_archive
+            and mission_norm == "kepler"
+            and mission_cfg.quarters is None
+            and (mission_cfg.author or "").strip().lower() == "kepler"
+            and mission_cfg.exptime is None
+        ):
+            direct_items = self._search_kepler_archive_direct(
+                target_id=str(target_id),
+                target_query=target_query,
+                mission_cfg=mission_cfg,
+            )
+            if direct_items is not None:
+                return direct_items
 
         search_kwargs: dict[str, Any] = {
             "target": target_query,

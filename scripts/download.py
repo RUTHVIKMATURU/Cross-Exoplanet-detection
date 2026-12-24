@@ -31,6 +31,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Query NASA Exoplanet Archive when KIC/TIC ID is missing.",
     )
+    parser.add_argument("--workers", type=int, default=6, help="Concurrent download workers (default: 6).")
+    parser.add_argument(
+        "--refresh-search",
+        action="store_true",
+        help="Re-query MAST even for targets already marked complete in metadata.",
+    )
     parser.add_argument("--no-progress", action="store_true", help="Disable tqdm progress bar.")
     return parser
 
@@ -57,6 +63,8 @@ def main() -> None:
         quarters=args.quarters,
         sectors=args.sectors,
         show_progress=not args.no_progress,
+        workers=args.workers,
+        fast_skip_completed=not args.refresh_search,
     )
     print(json.dumps(summary.to_dict(), indent=2))
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -109,6 +110,8 @@ class DownloadManager:
         quarters: list[int] | None = None,
         sectors: list[int] | None = None,
         show_progress: bool = True,
+        workers: int = 1,
+        fast_skip_completed: bool = True,
     ) -> DownloadSummary:
         """Execute initial download or incremental update for a mission."""
         run_id = self.config.generate_run_id(prefix=f"dl_{mission.lower()}")
@@ -152,123 +155,88 @@ class DownloadManager:
         targets_no_observations = 0
         targets_failed = 0
 
-        iterator = tqdm(
-            requested_ids,
-            desc=f"Downloading {mission}",
-            unit="target",
-            disable=not show_progress,
+        can_fast_skip = (
+            fast_skip_completed
+            and not dry_run
+            and not force
+            and not retry_failed
+            and mission_cfg.quarters is None
+            and mission_cfg.sectors is None
+            and cadence is None
+            and self.config.download.storage.skip_existing_valid
         )
-        checkpoint_every = 5
-        try:
-            for idx, tid in enumerate(iterator, start=1):
-                t_info = target_map[tid]
-                planet_ids_str = ",".join(t_info["planet_ids"])
-                dispositions_str = ",".join(sorted(t_info["dispositions"]))
 
-                try:
-                    items = self.mast_client.search_lightcurves(
-                        target_id=tid,
-                        mission=mission,
-                        mission_cfg=mission_cfg,
-                    )
-                except Exception as exc:
-                    logger.error("MAST search failed for target %s: %s", tid, exc)
-                    targets_failed += 1
-                    metadata_store.upsert_target(
-                        {
-                            "target_id": tid,
-                            "target_name": t_info["target_name"],
-                            "planet_ids": planet_ids_str,
-                            "num_planet_records": len(t_info["planet_ids"]),
-                            "dispositions": dispositions_str,
-                            "has_mixed_labels": str(len(t_info["dispositions"]) > 1),
-                            "target_status": "failed",
-                            "num_observations_found": 0,
-                            "num_files_valid": 0,
-                            "num_files_failed": 1,
-                            "quarters_or_sectors": "",
-                            "last_error": str(exc),
-                        }
-                    )
-                    if not dry_run and idx % checkpoint_every == 0:
-                        manifest.save()
-                        metadata_store.save()
-                    continue
+        def _check_completed(tid: str) -> tuple[str | None, int]:
+            rec = metadata_store.get_target(tid)
+            if not rec:
+                return None, 0
+            status = str(rec.get("target_status", "")).lower()
+            if status == "no_observations":
+                return "no_observations", 0
+            if status != "complete":
+                return None, 0
+            m_recs = [
+                r
+                for r in manifest.get_records_for_target(tid)
+                if str(r.get("download_status", "")) in {"downloaded", "skipped_existing"}
+            ]
+            if not m_recs:
+                return None, 0
+            for m_rec in m_recs:
+                rel_or_abs = str(m_rec.get("file_path", "")).strip()
+                if not rel_or_abs:
+                    return None, 0
+                fpath = Path(rel_or_abs)
+                if not fpath.is_absolute():
+                    fpath = self.config.project_root / fpath
+                if not fpath.exists() or fpath.stat().st_size == 0:
+                    return None, 0
+            return "complete", len(m_recs)
 
-                if not items:
-                    logger.warning("No MAST observations found for %s (%s)", t_info["target_name"], mission)
-                    targets_no_observations += 1
-                    metadata_store.upsert_target(
-                        {
-                            "target_id": tid,
-                            "target_name": t_info["target_name"],
-                            "planet_ids": planet_ids_str,
-                            "num_planet_records": len(t_info["planet_ids"]),
-                            "dispositions": dispositions_str,
-                            "has_mixed_labels": str(len(t_info["dispositions"]) > 1),
-                            "target_status": "no_observations",
-                            "num_observations_found": 0,
-                            "num_files_valid": 0,
-                            "num_files_failed": 0,
-                            "quarters_or_sectors": "",
-                            "last_error": "No matching MAST observations",
-                        }
-                    )
-                    if not dry_run and idx % checkpoint_every == 0:
-                        manifest.save()
-                        metadata_store.save()
-                    continue
-
-                valid_for_target = 0
-                failed_for_target = 0
-                last_err = ""
-                obs_tags: set[str] = set()
-
-                for item in items:
-                    if item.quarter is not None:
-                        obs_tags.add(f"Q{item.quarter}")
-                    elif item.sector is not None:
-                        obs_tags.add(f"S{item.sector}")
-
-                    outcome = downloader.download_item(
-                        item=item,
-                        planet_ids=planet_ids_str,
-                        manifest=manifest,
-                        force=force,
-                        dry_run=dry_run,
-                    )
-                    if not dry_run:
-                        manifest.upsert(outcome.record)
-
-                    if outcome.action == "downloaded":
-                        files_downloaded += 1
-                        valid_for_target += 1
-                    elif outcome.action == "skipped_existing":
-                        files_skipped_existing += 1
-                        valid_for_target += 1
-                    elif outcome.action == "duplicate_skipped":
-                        files_duplicate_skipped += 1
-                        valid_for_target += 1
-                    elif outcome.action == "dry_run":
-                        files_planned_dry_run += 1
-                    else:
-                        files_failed += 1
-                        failed_for_target += 1
-                        last_err = outcome.record.error_message
-
-                if dry_run:
-                    continue
-
-                if failed_for_target > 0 and valid_for_target == 0:
-                    t_status = "failed"
-                    targets_failed += 1
-                elif failed_for_target > 0:
-                    t_status = "partial_failure"
-                    targets_failed += 1
-                else:
-                    t_status = "complete"
+        pending_ids: list[str] = []
+        for tid in requested_ids:
+            if can_fast_skip:
+                skip_state, valid_cnt = _check_completed(tid)
+                if skip_state == "complete":
                     targets_succeeded += 1
+                    files_skipped_existing += valid_cnt
+                    continue
+                if skip_state == "no_observations":
+                    targets_no_observations += 1
+                    continue
+            pending_ids.append(tid)
 
+        if can_fast_skip and len(pending_ids) < len(requested_ids):
+            logger.info(
+                "Fast-skipped %d already-completed targets (%d remaining to fetch).",
+                len(requested_ids) - len(pending_ids),
+                len(pending_ids),
+            )
+
+        effective_workers = max(1, int(workers))
+        checkpoint_every = 5
+
+        def _search_one(tid: str) -> tuple[str, list[Any] | None, Exception | None]:
+            try:
+                return tid, self.mast_client.search_lightcurves(
+                    target_id=tid,
+                    mission=mission,
+                    mission_cfg=mission_cfg,
+                ), None
+            except Exception as exc:
+                return tid, None, exc
+
+        def _process_target(tid: str, items: list[Any] | None, search_exc: Exception | None) -> None:
+            nonlocal files_downloaded, files_skipped_existing, files_duplicate_skipped, files_failed
+            nonlocal files_planned_dry_run, targets_succeeded, targets_no_observations, targets_failed
+
+            t_info = target_map[tid]
+            planet_ids_str = ",".join(t_info["planet_ids"])
+            dispositions_str = ",".join(sorted(t_info["dispositions"]))
+
+            if search_exc is not None:
+                logger.error("MAST search failed for target %s: %s", tid, search_exc)
+                targets_failed += 1
                 metadata_store.upsert_target(
                     {
                         "target_id": tid,
@@ -277,18 +245,134 @@ class DownloadManager:
                         "num_planet_records": len(t_info["planet_ids"]),
                         "dispositions": dispositions_str,
                         "has_mixed_labels": str(len(t_info["dispositions"]) > 1),
-                        "target_status": t_status,
-                        "num_observations_found": len(items),
-                        "num_files_valid": valid_for_target,
-                        "num_files_failed": failed_for_target,
-                        "quarters_or_sectors": ",".join(sorted(obs_tags)),
-                        "last_error": last_err,
+                        "target_status": "failed",
+                        "num_observations_found": 0,
+                        "num_files_valid": 0,
+                        "num_files_failed": 1,
+                        "quarters_or_sectors": "",
+                        "last_error": str(search_exc),
                     }
                 )
-                if idx % checkpoint_every == 0:
-                    manifest.save()
-                    metadata_store.save()
+                return
+
+            if not items:
+                logger.warning("No MAST observations found for %s (%s)", t_info["target_name"], mission)
+                targets_no_observations += 1
+                metadata_store.upsert_target(
+                    {
+                        "target_id": tid,
+                        "target_name": t_info["target_name"],
+                        "planet_ids": planet_ids_str,
+                        "num_planet_records": len(t_info["planet_ids"]),
+                        "dispositions": dispositions_str,
+                        "has_mixed_labels": str(len(t_info["dispositions"]) > 1),
+                        "target_status": "no_observations",
+                        "num_observations_found": 0,
+                        "num_files_valid": 0,
+                        "num_files_failed": 0,
+                        "quarters_or_sectors": "",
+                        "last_error": "No matching MAST observations",
+                    }
+                )
+                return
+
+            outcomes = downloader.download_items(
+                items=items,
+                planet_ids=planet_ids_str,
+                manifest=manifest,
+                force=force,
+                dry_run=dry_run,
+                workers=effective_workers,
+            )
+
+            valid_for_target = 0
+            failed_for_target = 0
+            last_err = ""
+            obs_tags: set[str] = set()
+
+            for item, outcome in zip(items, outcomes):
+                q_val = item.quarter if item.quarter is not None else outcome.record.quarter
+                s_val = item.sector if item.sector is not None else outcome.record.sector
+                if q_val is not None and str(q_val) != "":
+                    obs_tags.add(f"Q{q_val}")
+                elif s_val is not None and str(s_val) != "":
+                    obs_tags.add(f"S{s_val}")
+
+                if not dry_run:
+                    manifest.upsert(outcome.record)
+
+                if outcome.action == "downloaded":
+                    files_downloaded += 1
+                    valid_for_target += 1
+                elif outcome.action == "skipped_existing":
+                    files_skipped_existing += 1
+                    valid_for_target += 1
+                elif outcome.action == "duplicate_skipped":
+                    files_duplicate_skipped += 1
+                    valid_for_target += 1
+                elif outcome.action == "dry_run":
+                    files_planned_dry_run += 1
+                else:
+                    files_failed += 1
+                    failed_for_target += 1
+                    last_err = outcome.record.error_message
+
+            if dry_run:
+                return
+
+            if failed_for_target > 0 and valid_for_target == 0:
+                t_status = "failed"
+                targets_failed += 1
+            elif failed_for_target > 0:
+                t_status = "partial_failure"
+                targets_failed += 1
+            else:
+                t_status = "complete"
+                targets_succeeded += 1
+
+            metadata_store.upsert_target(
+                {
+                    "target_id": tid,
+                    "target_name": t_info["target_name"],
+                    "planet_ids": planet_ids_str,
+                    "num_planet_records": len(t_info["planet_ids"]),
+                    "dispositions": dispositions_str,
+                    "has_mixed_labels": str(len(t_info["dispositions"]) > 1),
+                    "target_status": t_status,
+                    "num_observations_found": len(items),
+                    "num_files_valid": valid_for_target,
+                    "num_files_failed": failed_for_target,
+                    "quarters_or_sectors": ",".join(sorted(obs_tags)),
+                    "last_error": last_err,
+                }
+            )
+
+        pbar = tqdm(
+            total=len(pending_ids),
+            desc=f"Downloading {mission}",
+            unit="target",
+            disable=not show_progress,
+        )
+        try:
+            processed_count = 0
+            batch_size = effective_workers if effective_workers > 1 else 1
+            for start in range(0, len(pending_ids), batch_size):
+                batch_tids = pending_ids[start : start + batch_size]
+                if effective_workers > 1 and len(batch_tids) > 1:
+                    with ThreadPoolExecutor(max_workers=min(effective_workers, len(batch_tids))) as pool:
+                        searched_batch = list(pool.map(_search_one, batch_tids))
+                else:
+                    searched_batch = [_search_one(t) for t in batch_tids]
+
+                for tid, items, search_exc in searched_batch:
+                    _process_target(tid, items, search_exc)
+                    processed_count += 1
+                    pbar.update(1)
+                    if not dry_run and processed_count % checkpoint_every == 0:
+                        manifest.save()
+                        metadata_store.save()
         finally:
+            pbar.close()
             if not dry_run:
                 manifest.save()
                 metadata_store.save()

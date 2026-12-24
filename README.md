@@ -118,11 +118,11 @@ python scripts/download.py --input data/interim/kepler_sample_200pos_200neg.csv 
 # Fast smoke test: 5 targets and only quarters 1 & 2
 python scripts/download.py --input data/interim/kepler_sample_200pos_200neg.csv --mission Kepler --limit 5 --quarters 1 2
 
-# Download all quarters for the 200+200 sample (automatically skips already-valid FITS files)
+# Download all quarters for the 200+200 sample (fast STScI HTTP + 6 concurrent workers by default)
 python scripts/download.py --input data/interim/kepler_sample_200pos_200neg.csv --mission Kepler
 
-# (On GPU machine after validating the pipeline) Download the full 7,587-KOI dataset
-python scripts/download.py --input data/interim/kepler_full_labeled.csv --mission Kepler
+# (On GPU machine) Download the full 7,587-KOI dataset (fast-skips completed stars; raise --workers 8 on fast campus internet)
+python scripts/download.py --input data/interim/kepler_full_labeled.csv --mission Kepler --workers 8
 ```
 
 ### C. Incremental Dataset Updates, Resuming & Failure Retries
