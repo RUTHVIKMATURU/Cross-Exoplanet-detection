@@ -107,7 +107,7 @@ Always activate `.venv` before running any command:
 Generates `data/interim/kepler_full_labeled.csv` and `data/interim/kepler_sample_200pos_200neg.csv`:
 
 ```powershell
-python -m exoplanet_pipeline.acquisition.dataset_ingestor --input "..\cumulative_2026.11.28_23.06.50.csv" --mission Kepler --sample-pos 200 --sample-neg 200
+python -m exoplanet_pipeline.acquisition.dataset_ingestor --input "..\kepler.csv" --mission Kepler --sample-pos 200 --sample-neg 200
 ```
 
 ### 2. Download or Resume Light Curves
