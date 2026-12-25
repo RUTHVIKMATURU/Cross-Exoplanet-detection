@@ -26,7 +26,7 @@ exoplanet-pipeline/
 - **Windows 10 / 11** with **PowerShell**
 - **Python 3.11+**
 - **Git for Windows**
-- Place `cumulative_2026.11.28_23.06.50.csv` one folder above `exoplanet-pipeline` (or pass its path to `--input`).
+- Place `kepler.csv` one folder above `exoplanet-pipeline` (or pass its path to `--input`).
 
 ---
 
