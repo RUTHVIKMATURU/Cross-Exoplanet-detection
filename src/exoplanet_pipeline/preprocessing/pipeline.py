@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -157,6 +158,85 @@ class PreprocessingPipeline:
         return npz_path, meta_path
 
 
+def _preprocess_single_task(task: tuple[Any, ...]) -> dict[str, Any]:
+    """Worker-safe helper to preprocess one (FITS, ephemeris) observation and return an index row."""
+    (
+        pre_cfg,
+        project_root,
+        run_id,
+        mission,
+        flux_column,
+        obs_output_dir,
+        raw_rel,
+        fits_path,
+        tid,
+        eph,
+        pid_tag,
+        stem,
+        fallback_quarter,
+        fallback_sector,
+    ) = task
+    pipeline = PreprocessingPipeline(pre_cfg)
+    try:
+        lc = pipeline.process_fits_file(
+            fits_path=fits_path,
+            mission=mission,
+            target_id=tid,
+            flux_column=flux_column,
+            ephemeris=eph,
+        )
+        npz_path, meta_path = pipeline.save_processed_product(
+            lc=lc,
+            output_dir=obs_output_dir,
+            run_id=run_id,
+            product_stem=stem,
+        )
+        return {
+            "run_id": run_id,
+            "mission": mission,
+            "target_id": tid,
+            "planet_id": pid_tag,
+            "binary_label": eph.binary_label if eph is not None else "",
+            "quarter": lc.quarter if lc.quarter is not None else "",
+            "sector": lc.sector if lc.sector is not None else "",
+            "source_fits_path": raw_rel,
+            "processed_npz_path": str(npz_path.relative_to(project_root)).replace("\\", "/"),
+            "provenance_json_path": str(meta_path.relative_to(project_root)).replace("\\", "/"),
+            "raw_num_cadences": lc.stats.get("raw_num_cadences", 0),
+            "final_time_cadences": lc.stats.get("final_time_cadences", 0),
+            "removed_quality_cadences": lc.stats.get("removed_quality_cadences", 0),
+            "removed_missing_cadences": lc.stats.get("removed_missing_cadences", 0),
+            "removed_outlier_cadences": lc.stats.get("removed_outlier_cadences", 0),
+            "phase_folded": lc.stats.get("phase_folded", False),
+            "final_resampled_length": lc.stats.get("final_resampled_length", 0),
+            "status": "success",
+            "error_message": "",
+        }
+    except Exception as exc:
+        logger.error("Preprocessing failed for %s (%s): %s", fits_path, pid_tag, exc)
+        return {
+            "run_id": run_id,
+            "mission": mission,
+            "target_id": tid,
+            "planet_id": pid_tag,
+            "binary_label": eph.binary_label if eph is not None else "",
+            "quarter": fallback_quarter,
+            "sector": fallback_sector,
+            "source_fits_path": raw_rel,
+            "processed_npz_path": "",
+            "provenance_json_path": "",
+            "raw_num_cadences": 0,
+            "final_time_cadences": 0,
+            "removed_quality_cadences": 0,
+            "removed_missing_cadences": 0,
+            "removed_outlier_cadences": 0,
+            "phase_folded": False,
+            "final_resampled_length": 0,
+            "status": "failed",
+            "error_message": str(exc),
+        }
+
+
 def run_preprocessing_batch(
     config: PipelineConfig,
     mission: str = "Kepler",
@@ -165,6 +245,7 @@ def run_preprocessing_batch(
     target_ids: list[str] | None = None,
     limit: int | None = None,
     show_progress: bool = True,
+    workers: int = 1,
 ) -> PreprocessingSummary:
     """Run YAML-configured preprocessing over downloaded raw FITS products in the manifest."""
     config.ensure_directories()
@@ -206,24 +287,18 @@ def run_preprocessing_batch(
                 binary_label=int(row["binary_label"]) if pd.notna(row["binary_label"]) else None,
             )
             ephemeris_by_target.setdefault(tid, []).append(eph)
+        if ephemeris_by_target:
+            valid_rows = valid_rows[valid_rows["target_id"].isin(ephemeris_by_target.keys())].copy()
+        else:
+            valid_rows = valid_rows.iloc[0:0].copy()
 
     mission_cfg = config.download.get_mission(mission)
-    pipeline = PreprocessingPipeline(config.preprocessing)
     run_output_dir = config.get_mission_processed_dir(mission) / run_id
     obs_output_dir = run_output_dir / "observations"
     obs_output_dir.mkdir(parents=True, exist_ok=True)
 
-    index_rows: list[dict[str, Any]] = []
-    succeeded = 0
-    failed = 0
-
-    iterator = tqdm(
-        valid_rows.to_dict(orient="records"),
-        desc=f"Preprocessing {mission}",
-        unit="obs",
-        disable=not show_progress,
-    )
-    for row in iterator:
+    tasks: list[tuple[Any, ...]] = []
+    for row in valid_rows.to_dict(orient="records"):
         tid = str(row["target_id"])
         raw_rel = str(row["file_path"])
         fits_path = Path(raw_rel)
@@ -234,70 +309,45 @@ def run_preprocessing_batch(
         for eph in ephemerides:
             pid_tag = eph.planet_id if (eph is not None and eph.planet_id) else "star"
             stem = f"{tid}_{Path(row['product_filename']).stem}_{pid_tag}".replace(" ", "_")
-            try:
-                lc = pipeline.process_fits_file(
-                    fits_path=fits_path,
-                    mission=mission,
-                    target_id=tid,
-                    flux_column=mission_cfg.flux_column,
-                    ephemeris=eph,
+            tasks.append(
+                (
+                    config.preprocessing,
+                    config.project_root,
+                    run_id,
+                    mission,
+                    mission_cfg.flux_column,
+                    obs_output_dir,
+                    raw_rel,
+                    fits_path,
+                    tid,
+                    eph,
+                    pid_tag,
+                    stem,
+                    row.get("quarter", ""),
+                    row.get("sector", ""),
                 )
-                npz_path, meta_path = pipeline.save_processed_product(
-                    lc=lc,
-                    output_dir=obs_output_dir,
-                    run_id=run_id,
-                    product_stem=stem,
+            )
+
+    effective_workers = max(1, int(workers))
+    if effective_workers > 1 and len(tasks) > 1:
+        with ProcessPoolExecutor(max_workers=min(effective_workers, len(tasks))) as pool:
+            index_rows = list(
+                tqdm(
+                    pool.map(_preprocess_single_task, tasks, chunksize=16),
+                    total=len(tasks),
+                    desc=f"Preprocessing {mission}",
+                    unit="obs",
+                    disable=not show_progress,
                 )
-                succeeded += 1
-                index_rows.append(
-                    {
-                        "run_id": run_id,
-                        "mission": mission,
-                        "target_id": tid,
-                        "planet_id": pid_tag,
-                        "binary_label": eph.binary_label if eph is not None else "",
-                        "quarter": lc.quarter if lc.quarter is not None else "",
-                        "sector": lc.sector if lc.sector is not None else "",
-                        "source_fits_path": raw_rel,
-                        "processed_npz_path": str(npz_path.relative_to(config.project_root)).replace("\\", "/"),
-                        "provenance_json_path": str(meta_path.relative_to(config.project_root)).replace("\\", "/"),
-                        "raw_num_cadences": lc.stats.get("raw_num_cadences", 0),
-                        "final_time_cadences": lc.stats.get("final_time_cadences", 0),
-                        "removed_quality_cadences": lc.stats.get("removed_quality_cadences", 0),
-                        "removed_missing_cadences": lc.stats.get("removed_missing_cadences", 0),
-                        "removed_outlier_cadences": lc.stats.get("removed_outlier_cadences", 0),
-                        "phase_folded": lc.stats.get("phase_folded", False),
-                        "final_resampled_length": lc.stats.get("final_resampled_length", 0),
-                        "status": "success",
-                        "error_message": "",
-                    }
-                )
-            except Exception as exc:
-                failed += 1
-                logger.error("Preprocessing failed for %s (%s): %s", fits_path, pid_tag, exc)
-                index_rows.append(
-                    {
-                        "run_id": run_id,
-                        "mission": mission,
-                        "target_id": tid,
-                        "planet_id": pid_tag,
-                        "binary_label": eph.binary_label if eph is not None else "",
-                        "quarter": row.get("quarter", ""),
-                        "sector": row.get("sector", ""),
-                        "source_fits_path": raw_rel,
-                        "processed_npz_path": "",
-                        "provenance_json_path": "",
-                        "raw_num_cadences": 0,
-                        "final_time_cadences": 0,
-                        "removed_quality_cadences": 0,
-                        "removed_missing_cadences": 0,
-                        "removed_outlier_cadences": 0,
-                        "phase_folded": False,
-                        "final_resampled_length": 0,
-                        "status": "failed",
-                        "error_message": str(exc),
-                    }
-                )
+            )
+    else:
+        index_rows = [
+            _preprocess_single_task(task)
+            for task in tqdm(tasks, desc=f"Preprocessing {mission}", unit="obs", disable=not show_progress)
+        ]
+
+    succeeded = sum(1 for r in index_rows if r["status"] == "success")
+    failed = len(index_rows) - succeeded
 
     index_path = run_output_dir / "processing_index.csv"
     atomic_write_csv(pd.DataFrame(index_rows), index_path)

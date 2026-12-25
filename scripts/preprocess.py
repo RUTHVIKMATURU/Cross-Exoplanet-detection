@@ -25,6 +25,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", default=None, help="Optional preprocessing.yaml path override.")
     parser.add_argument("--target-id", nargs="+", default=None, help="Optional specific KIC/TIC target IDs.")
     parser.add_argument("--limit", type=int, default=None, help="Limit number of targets to preprocess.")
+    parser.add_argument("--workers", type=int, default=8, help="Parallel worker processes (default: 8).")
     parser.add_argument("--no-progress", action="store_true", help="Disable tqdm progress bar.")
     return parser
 
@@ -44,6 +45,7 @@ def main() -> None:
         target_ids=args.target_id,
         limit=args.limit,
         show_progress=not args.no_progress,
+        workers=args.workers,
     )
     print(json.dumps(summary.to_dict(), indent=2))
 

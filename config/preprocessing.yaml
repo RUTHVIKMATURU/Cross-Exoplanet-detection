@@ -37,13 +37,13 @@ normalization:
   center_at_zero: false
 
 phase_folding:
-  enabled: false
+  enabled: true
   normalize_phase: true
   phase_range: [-0.5, 0.5]
   require_ephemeris: true
 
 resampling:
-  enabled: false
+  enabled: true
   method: bin
   sequence_length: 1024
   # Prevents accidentally compressing an entire multi-month Kepler quarter into 1024 points.

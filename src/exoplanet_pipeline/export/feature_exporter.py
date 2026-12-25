@@ -11,7 +11,11 @@ import pandas as pd
 
 from exoplanet_pipeline.config import PipelineConfig
 from exoplanet_pipeline.export.metadata_exporter import assign_target_splits, save_split_metadata
-from exoplanet_pipeline.features.feature_extractor import FEATURE_COLUMNS, extract_features_from_processing_run
+from exoplanet_pipeline.features.feature_extractor import (
+    FEATURE_COLUMNS,
+    extract_features_directly_from_manifest,
+    extract_features_from_processing_run,
+)
 from exoplanet_pipeline.logging_config import get_logger
 from exoplanet_pipeline.storage.manifest import atomic_write_csv
 
@@ -64,10 +68,12 @@ def export_xgboost_features(
     config: PipelineConfig,
     processing_run_dir: str | Path | None = None,
     feature_df: pd.DataFrame | None = None,
+    input_catalog_path: str | Path | None = None,
     mission: str = "Kepler",
     output_dir: str | Path | None = None,
     require_binary_labels: bool = True,
     show_progress: bool = True,
+    workers: int = 1,
 ) -> FeatureExportResult:
     """Export target-split XGBoost feature matrices (X) and labels (y) in CSV and Parquet.
 
@@ -75,14 +81,23 @@ def export_xgboost_features(
     """
     if feature_df is not None:
         df = feature_df.copy()
+    elif input_catalog_path is not None and processing_run_dir is None:
+        df = extract_features_directly_from_manifest(
+            config=config,
+            input_catalog_path=input_catalog_path,
+            mission=mission,
+            show_progress=show_progress,
+            workers=workers,
+        )
     elif processing_run_dir is not None:
         df = extract_features_from_processing_run(
             config=config,
             processing_run_dir=processing_run_dir,
             show_progress=show_progress,
+            workers=workers,
         )
     else:
-        raise ValueError("Either processing_run_dir or feature_df must be provided")
+        raise ValueError("Either processing_run_dir, input_catalog_path, or feature_df must be provided")
 
     if require_binary_labels:
         df["binary_label"] = pd.to_numeric(df["binary_label"], errors="coerce")

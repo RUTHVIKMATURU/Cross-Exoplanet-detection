@@ -27,6 +27,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Preprocessing run directory (defaults to latest run under data/processed/<mission>/).",
     )
     parser.add_argument("--output-dir", default=None, help="Output directory override (defaults to data/features/).")
+    parser.add_argument("--workers", type=int, default=8, help="Parallel worker processes (default: 8).")
     parser.add_argument("--no-progress", action="store_true", help="Disable tqdm progress bar.")
     return parser
 
@@ -52,6 +53,7 @@ def main() -> None:
         config=cfg,
         processing_run_dir=proc_dir,
         show_progress=not args.no_progress,
+        workers=args.workers,
     )
     run_id = cfg.generate_run_id(prefix=f"feat_{args.mission.lower()}")
     out_dir = Path(args.output_dir) if args.output_dir else (cfg.paths["features_dir"] / f"{args.mission.lower()}_{run_id}")

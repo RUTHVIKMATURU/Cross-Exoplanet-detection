@@ -453,3 +453,86 @@ class TestSaveFeatureTable:
 
         read_back = pd.read_csv(paths["csv"])
         assert len(read_back) == 5
+
+
+class TestDirectManifestFeatureExport:
+    def test_direct_manifest_export_end_to_end(self, tmp_path):
+        from astropy.io import fits
+        from exoplanet_pipeline.config import load_config
+        from exoplanet_pipeline.storage.manifest import (
+            DownloadManifest,
+            ManifestRecord,
+            build_manifest_key,
+            compute_file_hash,
+        )
+
+        # Copy config files into tmp_path so project_root paths resolve cleanly
+        cfg_dir = tmp_path / "config"
+        cfg_dir.mkdir()
+        repo_cfg = Path(__file__).parent.parent / "config"
+        for name in ("settings.yaml", "download.yaml", "preprocessing.yaml"):
+            (cfg_dir / name).write_text((repo_cfg / name).read_text(encoding="utf-8"), encoding="utf-8")
+
+        cfg = load_config(project_root=tmp_path)
+        cfg.ensure_directories()
+
+        t = np.linspace(130.0, 220.0, 600)
+        flux = np.ones(600, dtype=np.float32)
+        flux[np.abs(((t - 132.0 + 2.5) % 5.0) - 2.5) < 0.08] -= 0.01
+
+        cat_rows = []
+        manifest = DownloadManifest(cfg.paths["manifests_dir"] / "kepler_manifest.csv")
+        for idx, tid in enumerate(("10797460", "10848459", "10900001")):
+            fits_rel = Path(f"data/raw/kepler/{tid}/kplr{tid}_q1.fits")
+            fits_abs = tmp_path / fits_rel
+            fits_abs.parent.mkdir(parents=True, exist_ok=True)
+            primary = fits.PrimaryHDU()
+            primary.header["QUARTER"] = 1
+            hdu = fits.BinTableHDU.from_columns(
+                [
+                    fits.Column(name="TIME", format="D", array=t),
+                    fits.Column(name="PDCSAP_FLUX", format="E", array=flux),
+                ],
+                name="LIGHTCURVE",
+            )
+            fits.HDUList([primary, hdu]).writeto(fits_abs, overwrite=True)
+            manifest.upsert(
+                ManifestRecord(
+                    manifest_key=build_manifest_key("Kepler", tid, f"obs{idx}", f"kplr{tid}_q1.fits"),
+                    mission="Kepler",
+                    target_id=tid,
+                    planet_ids=f"K0000{idx+1}.01",
+                    quarter=1,
+                    observation_id=f"obs{idx}",
+                    product_filename=f"kplr{tid}_q1.fits",
+                    file_path=str(fits_rel).replace("\\", "/"),
+                    file_hash=compute_file_hash(fits_abs),
+                    file_size_bytes=fits_abs.stat().st_size,
+                    num_cadences=600,
+                    download_status="downloaded",
+                )
+            )
+            disp = "CONFIRMED" if idx % 2 == 0 else "FALSE POSITIVE"
+            cat_rows.append(f"{tid},K0000{idx+1}.01,{disp},5.0,132.0,3.6")
+        manifest.save()
+
+        cat_path = tmp_path / "cat.csv"
+        cat_path.write_text(
+            "kepid,kepoi_name,koi_disposition,koi_period,koi_time0bk,koi_duration\n"
+            + "\n".join(cat_rows)
+            + "\n",
+            encoding="utf-8",
+        )
+
+        res = export_xgboost_features(
+            config=cfg,
+            input_catalog_path=cat_path,
+            mission="Kepler",
+            output_dir=tmp_path / "xgb_direct",
+            show_progress=False,
+            workers=2,
+        )
+        assert res.total_samples == 3
+        x_all = pd.read_parquet(tmp_path / "xgb_direct" / "X_all.parquet")
+        assert x_all.shape == (3, 26)
+        assert np.isfinite(x_all["transit_depth_est"]).all()
