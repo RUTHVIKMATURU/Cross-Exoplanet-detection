@@ -5,9 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 __all__ = [
+    "AlignedExportResult",
     "FeatureExportResult",
     "SequenceExportResult",
     "assign_target_splits",
+    "export_aligned_unsplit_dataset",
     "export_sequence_dataset",
     "export_xgboost_features",
     "save_split_metadata",
@@ -15,6 +17,8 @@ __all__ = [
 ]
 
 _MODULE_MAP = {
+    "AlignedExportResult": "aligned_exporter",
+    "export_aligned_unsplit_dataset": "aligned_exporter",
     "FeatureExportResult": "feature_exporter",
     "export_xgboost_features": "feature_exporter",
     "SequenceExportResult": "sequence_exporter",

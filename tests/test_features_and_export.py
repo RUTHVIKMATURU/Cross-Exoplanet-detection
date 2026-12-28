@@ -536,3 +536,98 @@ class TestDirectManifestFeatureExport:
         x_all = pd.read_parquet(tmp_path / "xgb_direct" / "X_all.parquet")
         assert x_all.shape == (3, 26)
         assert np.isfinite(x_all["transit_depth_est"]).all()
+
+
+class TestAlignedUnsplitExport:
+    def test_aligned_unsplit_export_matches_tess_schema(self, tmp_path):
+        from astropy.io import fits
+        from exoplanet_pipeline.config import load_config
+        from exoplanet_pipeline.export.aligned_exporter import (
+            ALIGNED_FEATURE_COLUMNS,
+            export_aligned_unsplit_dataset,
+        )
+        from exoplanet_pipeline.storage.manifest import (
+            DownloadManifest,
+            ManifestRecord,
+            build_manifest_key,
+            compute_file_hash,
+        )
+
+        cfg_dir = tmp_path / "config"
+        cfg_dir.mkdir()
+        repo_cfg = Path(__file__).parent.parent / "config"
+        for name in ("settings.yaml", "download.yaml", "preprocessing.yaml"):
+            (cfg_dir / name).write_text((repo_cfg / name).read_text(encoding="utf-8"), encoding="utf-8")
+
+        cfg = load_config(project_root=tmp_path)
+        cfg.ensure_directories()
+
+        t = np.linspace(130.0, 220.0, 500)
+        flux = np.full(500, 1000.0, dtype=np.float32)
+        flux[200:210] = 980.0
+
+        manifest = DownloadManifest(cfg.paths["manifests_dir"] / "kepler_manifest.csv")
+        for idx, tid in enumerate(("10797460", "10848459")):
+            fits_rel = Path(f"data/raw/kepler/{tid}/kplr{tid}_q1.fits")
+            fits_abs = tmp_path / fits_rel
+            fits_abs.parent.mkdir(parents=True, exist_ok=True)
+            primary = fits.PrimaryHDU()
+            primary.header["QUARTER"] = 1
+            hdu = fits.BinTableHDU.from_columns(
+                [
+                    fits.Column(name="TIME", format="D", array=t),
+                    fits.Column(name="PDCSAP_FLUX", format="E", array=flux),
+                ],
+                name="LIGHTCURVE",
+            )
+            fits.HDUList([primary, hdu]).writeto(fits_abs, overwrite=True)
+            manifest.upsert(
+                ManifestRecord(
+                    manifest_key=build_manifest_key("Kepler", tid, f"obs{idx}", f"kplr{tid}_q1.fits"),
+                    mission="Kepler",
+                    target_id=tid,
+                    planet_ids=f"K0000{idx+1}.01",
+                    quarter=1,
+                    observation_id=f"obs{idx}",
+                    product_filename=f"kplr{tid}_q1.fits",
+                    file_path=str(fits_rel).replace("\\", "/"),
+                    file_hash=compute_file_hash(fits_abs),
+                    file_size_bytes=fits_abs.stat().st_size,
+                    num_cadences=500,
+                    download_status="downloaded",
+                )
+            )
+        manifest.save()
+
+        cat_path = tmp_path / "cat.csv"
+        cat_path.write_text(
+            "kepid,kepoi_name,koi_disposition,koi_period,koi_time0bk,koi_duration\n"
+            "10797460,K00001.01,CONFIRMED,5.0,132.0,3.6\n"
+            "10797460,K00001.02,FALSE POSITIVE,9.0,133.0,3.0\n"
+            "10848459,K00002.01,FALSE POSITIVE,7.0,135.0,2.5\n",
+            encoding="utf-8",
+        )
+
+        out_dir = tmp_path / "Kepler_excel_folder"
+        res = export_aligned_unsplit_dataset(
+            config=cfg,
+            input_catalog_path=cat_path,
+            output_dir=out_dir,
+            mission="Kepler",
+            num_bins=100,
+            workers=1,
+            show_progress=False,
+        )
+        assert res.total_rows == 2
+        assert res.positive_rows == 1 and res.negative_rows == 1
+
+        feat_df = pd.read_csv(res.features_csv)
+        lc_df = pd.read_csv(res.lightcurves_csv)
+        expected_feat_cols = [
+            "KIC_ID", "Mission", "Quarter", "Original_Points", "Duration_Days",
+            "Cadence_Days", "Missing_Fraction", "Source_File", *ALIGNED_FEATURE_COLUMNS, "Label",
+        ]
+        assert list(feat_df.columns) == expected_feat_cols
+        assert "split" not in feat_df.columns
+        assert feat_df["Median"].iloc[0] == pytest.approx(1.0)
+        assert lc_df.shape == (2, 8 + 100 + 1)

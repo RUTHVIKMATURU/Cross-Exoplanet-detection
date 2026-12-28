@@ -52,6 +52,10 @@ data/manifests/**
 !data/manifests/
 !data/manifests/.gitkeep
 
+# Teammate / aligned CSV export folders
+Tess_excel_folder/
+Kepler_excel_folder/
+
 # Logs
 logs/*.log*
 !logs/.gitkeep
