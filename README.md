@@ -228,16 +228,16 @@ python scripts/test_xgboost.py --input data/features/kepler_full_xgb
 
 ### Option 2: Cross-Mission Train on Kepler CSV -> Test on TESS CSV
 
-Train `5` iterations on `Kepler_excel_folder/kepler_features.csv` using scale-invariant ratio features:
+Train `5` iterations on `Kepler_excel_folder/kepler_features.csv` using balanced weights and scale-invariant ratio features (`--balance` prevents low probabilities from hiding positives on TESS):
 
 ```powershell
-python scripts/train_xgboost.py --input Kepler_excel_folder/kepler_features.csv --feature-mode ratios --iterations 5
+python scripts/train_xgboost.py --input Kepler_excel_folder/kepler_features.csv --feature-mode ratios --iterations 5 --balance --model-out models/xgboost_cross_ratios.json --meta-out models/xgboost_cross_ratios_meta.json
 ```
 
-Evaluate the cross-mission model on `Tess_excel_folder/tess_features.csv`:
+Evaluate the cross-mission model on `Tess_excel_folder/tess_features.csv` using the tuned F1 threshold (`--threshold auto_f1`):
 
 ```powershell
-python scripts/test_xgboost.py --input Tess_excel_folder/tess_features.csv
+python scripts/test_xgboost.py --input Tess_excel_folder/tess_features.csv --model models/xgboost_cross_ratios.json --meta models/xgboost_cross_ratios_meta.json --threshold auto_f1
 ```
 
 View saved training run comparisons and test metrics logs anytime:
@@ -252,23 +252,64 @@ Import-Csv models/testing_metrics_log.csv | Format-Table -AutoSize
 
 ---
 
-## Load Sequence Arrays for 1D-CNN and LSTM
+## How to Train & Test 1D-CNN and LSTM (PyTorch / GPU PC)
 
-After running Step 3 and Step 5 (`--model all`), load the exported `.npy` tensors (shape `(N, 1024, 1)`) from `data/processed/kepler/exports/` inside your training script:
+Install PyTorch once inside your activated `.venv` on your college GPU PC (or laptop):
 
-```python
-import numpy as np
+```powershell
+pip install torch
+```
 
-export_dir = "data/processed/kepler/exports/<cnn_or_lstm_run_folder>"
+### Option 1: Train & Test Cross-Mission on Light-Curve CSVs (Kepler -> TESS)
 
-X_train = np.load(f"{export_dir}/X_train.npy")
-y_train = np.load(f"{export_dir}/y_train.npy")
-X_val = np.load(f"{export_dir}/X_val.npy")
-y_val = np.load(f"{export_dir}/y_val.npy")
-X_test = np.load(f"{export_dir}/X_test.npy")
-y_test = np.load(f"{export_dir}/y_test.npy")
+Train **1D-CNN** on `Kepler_excel_folder/kepler_lightcurves.csv` (automatically interpolates `NaN` gaps, detrends, normalizes per curve, uses GPU if available, and saves best weights + metrics to `models/`):
 
-print("Train shape:", X_train.shape, y_train.shape)
+```powershell
+python scripts/train_sequence_model.py --model cnn --input Kepler_excel_folder/kepler_lightcurves.csv --epochs 25 --batch-size 128 --balance --device auto
+```
+
+Test **1D-CNN** on `Tess_excel_folder/tess_lightcurves.csv`:
+
+```powershell
+python scripts/test_sequence_model.py --model cnn --input Tess_excel_folder/tess_lightcurves.csv --threshold auto_f1
+```
+
+Train **LSTM** on `Kepler_excel_folder/kepler_lightcurves.csv`:
+
+```powershell
+python scripts/train_sequence_model.py --model lstm --input Kepler_excel_folder/kepler_lightcurves.csv --epochs 25 --batch-size 128 --balance --device auto
+```
+
+Test **LSTM** on `Tess_excel_folder/tess_lightcurves.csv`:
+
+```powershell
+python scripts/test_sequence_model.py --model lstm --input Tess_excel_folder/tess_lightcurves.csv --threshold auto_f1
+```
+
+### Option 2: Train & Test on Phase-Folded `.npy` Exports
+
+After running Step 3 and Step 5 (`--model all`), replace `<export_folder>` with the generated folder inside `data/processed/kepler/exports/` (for example `data/processed/kepler/exports/cnn_export_...`):
+
+```powershell
+python scripts/train_sequence_model.py --model cnn --input data/processed/kepler/exports/<cnn_export_folder> --epochs 25 --batch-size 128 --device auto
+```
+
+```powershell
+python scripts/test_sequence_model.py --model cnn --input data/processed/kepler/exports/<cnn_export_folder>
+```
+
+```powershell
+python scripts/train_sequence_model.py --model lstm --input data/processed/kepler/exports/<lstm_export_folder> --epochs 25 --batch-size 128 --device auto
+```
+
+```powershell
+python scripts/test_sequence_model.py --model lstm --input data/processed/kepler/exports/<lstm_export_folder>
+```
+
+View saved sequence training runs anytime:
+
+```powershell
+Import-Csv models/sequence_metrics_log.csv | Format-Table -AutoSize
 ```
 
 ---

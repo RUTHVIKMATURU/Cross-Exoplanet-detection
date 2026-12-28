@@ -708,3 +708,72 @@ class TestTrainAndTestXgboostScripts:
         assert (tmp_path / "test_log.csv").exists()
         assert report["row_level_metrics"]["accuracy"] >= 0.7
         assert "star_level_metrics" in report
+
+
+class TestSequenceModelScripts:
+    def test_preprocess_and_load_sequence_splits(self, tmp_path):
+        import sys
+        scripts_dir = Path(__file__).parent.parent / "scripts"
+        if str(scripts_dir) not in sys.path:
+            sys.path.insert(0, str(scripts_dir))
+        from train_sequence_model import load_sequence_splits, preprocess_sequence_matrix
+
+        raw = np.array([[1.0, np.nan, 0.99, 1.01, 1.0] * 12, [np.nan] * 60], dtype=np.float32)
+        proc = preprocess_sequence_matrix(raw, detrend=True, savgol_window=11)
+        assert proc.shape == (2, 60, 1)
+        assert np.all(np.isfinite(proc))
+
+        # Test CSV loading with Flux_1..Flux_60
+        rows = []
+        for i in range(12):
+            flux_vals = {f"Flux_{j+1}": 1.0 + (0.01 if j == 30 else 0.0) for j in range(60)}
+            rows.append({"KIC_ID": f"KIC_{i // 2}", "Label": i % 2, **flux_vals})
+        csv_p = tmp_path / "lc.csv"
+        pd.DataFrame(rows).to_csv(csv_p, index=False)
+        X_tr, y_tr, X_va, y_va, info = load_sequence_splits(csv_p, val_fraction=0.25, seed=42)
+        assert X_tr.ndim == 3 and X_tr.shape[1:] == (60, 1)
+        assert len(X_va) >= 1 and info["source_type"] == "lightcurve_csv"
+
+    def test_pytorch_cnn_and_lstm_end_to_end_when_installed(self, tmp_path):
+        pytest.importorskip("torch")
+        import sys
+        scripts_dir = Path(__file__).parent.parent / "scripts"
+        if str(scripts_dir) not in sys.path:
+            sys.path.insert(0, str(scripts_dir))
+        from test_sequence_model import evaluate_sequence_model
+        from train_sequence_model import train_sequence_model
+
+        rng = np.random.default_rng(7)
+        export_dir = tmp_path / "seq_export"
+        export_dir.mkdir()
+        for split, n in (("train", 16), ("val", 8), ("test", 8)):
+            X = rng.normal(0.0, 1.0, (n, 64, 1)).astype(np.float32)
+            y = np.array([i % 2 for i in range(n)], dtype=np.int64)
+            np.save(export_dir / f"X_{split}.npy", X)
+            np.save(export_dir / f"y_{split}.npy", y)
+
+        for kind in ("cnn", "lstm"):
+            meta = train_sequence_model(
+                input_path=export_dir,
+                model_type=kind,
+                model_out=tmp_path / f"{kind}.pt",
+                meta_out=tmp_path / f"{kind}_meta.json",
+                metrics_out=tmp_path / f"{kind}_train.json",
+                history_out=tmp_path / f"{kind}_hist.csv",
+                run_log_out=tmp_path / "seq_log.csv",
+                epochs=2,
+                batch_size=8,
+                device_pref="cpu",
+            )
+            assert meta["best_epoch"] >= 1
+            rep = evaluate_sequence_model(
+                model_type=kind,
+                input_path=export_dir,
+                model_path=tmp_path / f"{kind}.pt",
+                meta_path=tmp_path / f"{kind}_meta.json",
+                predictions_out=tmp_path / f"{kind}_preds.csv",
+                metrics_out=tmp_path / f"{kind}_test.json",
+                test_log_out=tmp_path / "test_log.csv",
+                device_pref="cpu",
+            )
+            assert rep["row_level_metrics"]["samples"] == 8
