@@ -56,6 +56,9 @@ data/manifests/**
 Tess_excel_folder/
 Kepler_excel_folder/
 
+# Local trained models & prediction outputs
+models/
+
 # Logs
 logs/*.log*
 !logs/.gitkeep

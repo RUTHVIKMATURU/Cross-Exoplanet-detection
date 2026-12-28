@@ -631,3 +631,67 @@ class TestAlignedUnsplitExport:
         assert "split" not in feat_df.columns
         assert feat_df["Median"].iloc[0] == pytest.approx(1.0)
         assert lc_df.shape == (2, 8 + 100 + 1)
+
+
+class TestTrainAndTestXgboostScripts:
+    def test_train_and_evaluate_end_to_end(self, tmp_path):
+        import sys
+        scripts_dir = Path(__file__).parent.parent / "scripts"
+        if str(scripts_dir) not in sys.path:
+            sys.path.insert(0, str(scripts_dir))
+        from test_xgboost import evaluate_model
+        from train_xgboost import BASE_FLUX_FEATURES, train_model
+
+        rng = np.random.default_rng(12)
+        rows = []
+        for i in range(40):
+            lbl = i % 2
+            vals = {col: float(rng.normal(0.01 * lbl, 0.002)) for col in BASE_FLUX_FEATURES}
+            vals["Median"] = 1.0
+            vals["MAD"] = 0.001 + 0.002 * lbl
+            vals["Std"] = 0.002 + 0.003 * lbl
+            vals["Range"] = 0.01 + 0.02 * lbl
+            vals["Minimum"] = 0.99 - 0.01 * lbl
+            vals["Maximum"] = 1.00 + 0.01 * lbl
+            rows.append(
+                {
+                    "KIC_ID": f"KIC_{i // 2}",
+                    "Mission": "Kepler",
+                    "Quarter": (i % 4) + 1,
+                    "Original_Points": 4000,
+                    "Duration_Days": 89.0,
+                    "Cadence_Days": 0.0204,
+                    "Missing_Fraction": 0.05,
+                    "Source_File": f"file_{i}.fits",
+                    **vals,
+                    "Label": lbl,
+                }
+            )
+        train_csv = tmp_path / "kepler_features.csv"
+        pd.DataFrame(rows).to_csv(train_csv, index=False)
+
+        model_path = tmp_path / "xgb.json"
+        meta_path = tmp_path / "xgb_meta.json"
+        meta = train_model(
+            input_path=train_csv,
+            model_out=model_path,
+            meta_out=meta_path,
+            feature_mode="flux15",
+            n_estimators=20,
+            early_stopping_rounds=5,
+        )
+        assert model_path.exists() and meta_path.exists()
+        assert meta["val_metrics"]["roc_auc"] >= 0.8
+
+        test_csv = tmp_path / "tess_features.csv"
+        pd.DataFrame(rows[:10]).rename(columns={"KIC_ID": "TIC_ID", "Quarter": "Sector"}).to_csv(test_csv, index=False)
+        report = evaluate_model(
+            input_path=test_csv,
+            model_path=model_path,
+            meta_path=meta_path,
+            predictions_out=tmp_path / "preds.csv",
+            metrics_out=tmp_path / "metrics.json",
+        )
+        assert (tmp_path / "preds.csv").exists()
+        assert report["row_level_metrics"]["accuracy"] >= 0.7
+        assert "star_level_metrics" in report
