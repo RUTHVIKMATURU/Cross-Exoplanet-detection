@@ -166,6 +166,12 @@ Or export **1D-CNN**, **LSTM**, and **XGBoost** together after running Step 3:
 python scripts/export_dataset.py --mission Kepler --model all --seed 42
 ```
 
+Export unsplit Kepler CSVs matching the `Tess_excel_folder` schema into `Kepler_excel_folder`:
+
+```powershell
+python scripts/export_aligned_kepler.py --mission Kepler --input data/interim/kepler_full_labeled.csv --output-dir Kepler_excel_folder --workers 8
+```
+
 Export **TESS** evaluation split (`target_test`) after downloading and preprocessing TESS data:
 
 ```powershell
@@ -174,57 +180,47 @@ python scripts/export_dataset.py --mission TESS --model all
 
 ---
 
-## How to Train
+## How to Train & Test XGBoost
 
-### Option A: Train XGBoost
-
-Save and run a Python script (for example `train_xgboost.py`) inside your activated `.venv` to train and evaluate **XGBoost** on `data/features/kepler_full_xgb` (or swap the path to `data/features/kepler_sample_200pos_200neg_xgb` for quick tests):
-
-```python
-import pandas as pd
-import xgboost as xgb
-from sklearn.metrics import accuracy_score, roc_auc_score
-
-data_dir = "data/features/kepler_full_xgb"
-
-X_train = pd.read_parquet(f"{data_dir}/X_train.parquet")
-y_train = pd.read_parquet(f"{data_dir}/y_train.parquet")["binary_label"]
-X_val = pd.read_parquet(f"{data_dir}/X_val.parquet")
-y_val = pd.read_parquet(f"{data_dir}/y_val.parquet")["binary_label"]
-X_test = pd.read_parquet(f"{data_dir}/X_test.parquet")
-y_test = pd.read_parquet(f"{data_dir}/y_test.parquet")["binary_label"]
-
-model = xgb.XGBClassifier(
-    n_estimators=500,
-    max_depth=6,
-    learning_rate=0.05,
-    subsample=0.8,
-    colsample_bytree=0.8,
-    eval_metric="auc",
-    early_stopping_rounds=30,
-    random_state=42,
-    n_jobs=-1,
-)
-
-model.fit(X_train, y_train, eval_set=[(X_val, y_val)], verbose=50)
-
-test_probs = model.predict_proba(X_test)[:, 1]
-test_preds = model.predict(X_test)
-print("Test ROC-AUC:", round(roc_auc_score(y_test, test_probs), 4))
-print("Test Accuracy:", round(accuracy_score(y_test, test_preds), 4))
-
-model.save_model("xgboost_exoplanet_model.json")
-```
-
-Run the training script from PowerShell:
+Run **5 iterative hyperparameter tuning rounds** on `data/features/kepler_full_xgb` (automatically keeps the best validation model, saves per-round metrics to `models/training_metrics_log.csv`, training curves to `models/xgboost_training_history.csv`, and full JSON metrics to `models/xgboost_train_metrics.json`):
 
 ```powershell
-python train_xgboost.py
+python scripts/train_xgboost.py --input data/features/kepler_full_xgb --iterations 5
 ```
 
-### Option B: Load Sequence Arrays for 1D-CNN and LSTM
+Continue improving the saved model by warm-starting another training pass at a lower learning rate:
 
-After running Step 3 and Step 5 (`--model all`), load the exported `.npy` tensors (shape `(N, 1024, 1)`) from `data/processed/kepler/exports/<model_run_id>/` into PyTorch or TensorFlow/Keras:
+```powershell
+python scripts/train_xgboost.py --input data/features/kepler_full_xgb --resume-from models/xgboost_kepler.json --iterations 1 --learning-rate 0.02 --n-estimators 400
+```
+
+Evaluate the trained XGBoost model on the matching test split and save predictions (`models/test_predictions.csv`) plus test metrics (`models/test_metrics.json` and `models/testing_metrics_log.csv`):
+
+```powershell
+python scripts/test_xgboost.py
+```
+
+### Cross-Mission XGBoost (Aligned Unsplit Kepler -> TESS)
+
+Train 5 iterations on `Kepler_excel_folder/kepler_features.csv` using scale-invariant ratio features (`ratios`) or all flux stats (`both`):
+
+```powershell
+python scripts/train_xgboost.py --input Kepler_excel_folder/kepler_features.csv --feature-mode ratios --iterations 5
+```
+
+Evaluate the cross-mission model on `Tess_excel_folder/tess_features.csv`:
+
+```powershell
+python scripts/test_xgboost.py --input Tess_excel_folder/tess_features.csv
+```
+
+Use `--device cuda` on any `train_xgboost.py` command when running on an NVIDIA GPU machine.
+
+---
+
+## Load Sequence Arrays for 1D-CNN and LSTM
+
+After running Step 3 and Step 5 (`--model all`), load the exported `.npy` tensors (shape `(N, 1024, 1)`) from `data/processed/kepler/exports/` inside your training script:
 
 ```python
 import numpy as np

@@ -672,15 +672,26 @@ class TestTrainAndTestXgboostScripts:
 
         model_path = tmp_path / "xgb.json"
         meta_path = tmp_path / "xgb_meta.json"
+        metrics_path = tmp_path / "train_metrics.json"
+        hist_path = tmp_path / "history.csv"
+        imp_path = tmp_path / "importance.csv"
+        run_log_path = tmp_path / "run_log.csv"
         meta = train_model(
             input_path=train_csv,
             model_out=model_path,
             meta_out=meta_path,
+            metrics_out=metrics_path,
+            history_out=hist_path,
+            importance_out=imp_path,
+            run_log_out=run_log_path,
             feature_mode="flux15",
             n_estimators=20,
             early_stopping_rounds=5,
+            iterations=2,
         )
-        assert model_path.exists() and meta_path.exists()
+        assert model_path.exists() and meta_path.exists() and metrics_path.exists()
+        assert len(pd.read_csv(run_log_path)) == 2
+        assert meta["total_iterations_run"] == 2
         assert meta["val_metrics"]["roc_auc"] >= 0.8
 
         test_csv = tmp_path / "tess_features.csv"
@@ -691,7 +702,9 @@ class TestTrainAndTestXgboostScripts:
             meta_path=meta_path,
             predictions_out=tmp_path / "preds.csv",
             metrics_out=tmp_path / "metrics.json",
+            test_log_out=tmp_path / "test_log.csv",
         )
         assert (tmp_path / "preds.csv").exists()
+        assert (tmp_path / "test_log.csv").exists()
         assert report["row_level_metrics"]["accuracy"] >= 0.7
         assert "star_level_metrics" in report
