@@ -182,10 +182,30 @@ python scripts/export_dataset.py --mission TESS --model all
 
 ## How to Train & Test XGBoost
 
-Run **5 iterative hyperparameter tuning rounds** on `data/features/kepler_full_xgb` (automatically keeps the best validation model, saves per-round metrics to `models/training_metrics_log.csv`, training curves to `models/xgboost_training_history.csv`, and full JSON metrics to `models/xgboost_train_metrics.json`):
+Always activate `.venv` before running training or testing commands:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+### Option 1: Train & Test on Kepler (`200+200` Pilot Sample or Full Dataset)
+
+Quick test on the `200+200` pilot sample (`5` tuning iterations, keeps best validation model):
+
+```powershell
+python scripts/train_xgboost.py --input data/features/kepler_sample_200pos_200neg_xgb --iterations 5
+```
+
+Full Kepler dataset training on CPU (`5` tuning iterations, saves model + metrics to `models/`):
 
 ```powershell
 python scripts/train_xgboost.py --input data/features/kepler_full_xgb --iterations 5
+```
+
+Full Kepler dataset training on NVIDIA GPU (`--device cuda`):
+
+```powershell
+python scripts/train_xgboost.py --input data/features/kepler_full_xgb --iterations 5 --device cuda
 ```
 
 Continue improving the saved model by warm-starting another training pass at a lower learning rate:
@@ -194,15 +214,21 @@ Continue improving the saved model by warm-starting another training pass at a l
 python scripts/train_xgboost.py --input data/features/kepler_full_xgb --resume-from models/xgboost_kepler.json --iterations 1 --learning-rate 0.02 --n-estimators 400
 ```
 
-Evaluate the trained XGBoost model on the matching test split and save predictions (`models/test_predictions.csv`) plus test metrics (`models/test_metrics.json` and `models/testing_metrics_log.csv`):
+Test the trained model on the matching test split (auto-detects test set from training metadata, saves `models/test_predictions.csv`, `models/test_metrics.json`, and `models/testing_metrics_log.csv`):
 
 ```powershell
 python scripts/test_xgboost.py
 ```
 
-### Cross-Mission XGBoost (Aligned Unsplit Kepler -> TESS)
+Or explicitly pass a specific test directory:
 
-Train 5 iterations on `Kepler_excel_folder/kepler_features.csv` using scale-invariant ratio features (`ratios`) or all flux stats (`both`):
+```powershell
+python scripts/test_xgboost.py --input data/features/kepler_full_xgb
+```
+
+### Option 2: Cross-Mission Train on Kepler CSV -> Test on TESS CSV
+
+Train `5` iterations on `Kepler_excel_folder/kepler_features.csv` using scale-invariant ratio features:
 
 ```powershell
 python scripts/train_xgboost.py --input Kepler_excel_folder/kepler_features.csv --feature-mode ratios --iterations 5
@@ -214,7 +240,15 @@ Evaluate the cross-mission model on `Tess_excel_folder/tess_features.csv`:
 python scripts/test_xgboost.py --input Tess_excel_folder/tess_features.csv
 ```
 
-Use `--device cuda` on any `train_xgboost.py` command when running on an NVIDIA GPU machine.
+View saved training run comparisons and test metrics logs anytime:
+
+```powershell
+Import-Csv models/training_metrics_log.csv | Format-Table -AutoSize
+```
+
+```powershell
+Import-Csv models/testing_metrics_log.csv | Format-Table -AutoSize
+```
 
 ---
 
