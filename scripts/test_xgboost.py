@@ -18,6 +18,8 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from sklearn.metrics import classification_report
+
 from train_xgboost import (  # noqa: E402
     add_precomputed_interactions,
     build_feature_matrix,
@@ -44,6 +46,15 @@ def resolve_default_input_path(meta: dict[str, Any]) -> Path:
     trained_src = Path(str(meta.get("input_path", "")))
     if trained_src.is_dir() and (trained_src / "X_test.parquet").exists():
         return trained_src
+    fmode = str(meta.get("feature_mode", "")).lower()
+    if fmode.startswith("physical"):
+        tess_phys = Path("Tess_excel_folder/tess_physical_features.csv")
+        if tess_phys.exists():
+            return tess_phys
+    if fmode == "normalized":
+        tess_norm = Path("Tess_excel_folder/tess_normalized_features.csv")
+        if tess_norm.exists():
+            return tess_norm
     tess_csv = Path("Tess_excel_folder/tess_features.csv")
     if tess_csv.exists():
         return tess_csv
@@ -120,8 +131,9 @@ def evaluate_model(
     metrics_out: str | Path = "models/test_metrics.json",
     test_log_out: str | Path = "models/testing_metrics_log.csv",
     threshold: str | float = "auto_acc",
+    ensemble_models: list[str | Path] | None = None,
 ) -> dict[str, Any]:
-    """Load trained XGBoost Booster + metadata, score test data, and persist metrics & predictions."""
+    """Load trained XGBoost Booster(s) + metadata, score test data, and persist metrics & predictions."""
     model_p = Path(model_path)
     meta_p = Path(meta_path)
     if not model_p.exists():
@@ -141,10 +153,23 @@ def evaluate_model(
 
     resolved_input = Path(input_path) if input_path is not None else resolve_default_input_path(meta)
 
-    booster = xgb.Booster()
-    booster.load_model(model_p)
-    if booster.feature_names is not None and list(booster.feature_names) != list(expected_cols):
-        raise ValueError("Model feature names do not match training metadata.")
+    model_paths: list[Path]
+    if ensemble_models:
+        model_paths = [Path(p) for p in ensemble_models]
+    elif meta.get("ensemble_model_paths"):
+        model_paths = [Path(p) for p in meta["ensemble_model_paths"]]
+    else:
+        model_paths = [model_p]
+
+    boosters: list[xgb.Booster] = []
+    for mp in model_paths:
+        if not mp.exists():
+            raise FileNotFoundError(mp)
+        b = xgb.Booster()
+        b.load_model(mp)
+        if b.feature_names is not None and list(b.feature_names) != list(expected_cols):
+            raise ValueError(f"Model feature names in {mp} do not match training metadata.")
+        boosters.append(b)
 
     X, y_true, pred_df = load_test_data(
         input_path=resolved_input,
@@ -157,7 +182,7 @@ def evaluate_model(
     if y_true is not None and len(y_true) != len(X):
         raise ValueError("Number of labels does not match test samples.")
 
-    probs = get_probabilities(booster, X)
+    probs = np.mean([get_probabilities(b, X) for b in boosters], axis=0)
     preds = (probs >= eff_threshold).astype(int)
 
     pred_df = pred_df.reset_index(drop=True)
@@ -188,6 +213,9 @@ def evaluate_model(
     if y_true is not None:
         row_m = compute_metrics(y_true, probs, threshold=eff_threshold)
         report["row_level_metrics"] = row_m
+        report["classification_report"] = classification_report(
+            y_true, preds, target_names=["Non-Planet (0)", "Planet (1)"], output_dict=True, zero_division=0
+        )
         if abs(eff_threshold - 0.5) > 1e-6:
             report["row_level_metrics_at_0_5"] = compute_metrics(y_true, probs, threshold=0.5)
 

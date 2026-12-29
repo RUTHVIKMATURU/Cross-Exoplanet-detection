@@ -44,13 +44,66 @@ NORMALIZED_FEATURES = (
     "tail_asym", "max_box_snr", "dip_clusters",
 )
 
-# Multi-iteration hyperparameter schedule ordered from balanced baseline to deeper/regularized tuning
+# 59 physical-time detrended, CDPP, BLS-periodogram, and morphology features (prepare_normalized_features.py --feature-set physical)
+PHYSICAL_ALL_FEATURES = (
+    "dt_hours", "missing_frac", "hf_noise_ppm", "mad_ppm", "red_to_white",
+    "fast_to_med_mad", "slow_to_med_mad", "rot_to_hf", "rot_to_med",
+    "z_mean_w", "z_std_w", "z_p005", "z_p01_phys", "z_p05_phys",
+    "z_p95_phys", "z_p99_phys", "z_p995", "neg_tail_ratio", "neg_extreme_ratio",
+    "z_skew", "z_kurt", "neg_top3_conc", "pos_top3_conc", "neg_pos_energy_ratio",
+    "cdpp_ratio_2h", "cdpp_ratio_4h", "cdpp_ratio_7h", "cdpp_ratio_11h",
+    "best_cdpp_snr", "best_box_depth_mad", "best_box_depth_rel", "best_pos_box_snr",
+    "box_dip_flare_asym", "box_sharp_vs_broad", "fast_depth_retain", "best_dur_h",
+    "v_shape_ratio", "ingress_egress_asym", "shoulder_asym", "in_vs_out_mad",
+    "transit_rate_3_5_per_10d", "transit_rate_5_0_per_10d",
+    "depth_consistency", "spacing_regularity", "odd_even_diff",
+    "bls_short_snr", "bls_short_period_d", "bls_short_duty",
+    "bls_short_prominence", "bls_short_sec_ratio", "bls_full_snr",
+    "acf_peak_max", "sinusoid_r2", "fft_comb_ratio",
+    "frac_dip_2_5s", "frac_dip_3_5s", "frac_dip_5s", "frac_flare_3s", "dip_to_flare_frac",
+)
+
+# Strictly unsupervised low-shift physical features (KS(Kepler, TESS) < 0.28, zero TESS labels used)
+PHYSICAL_LOW_KS_FEATURES = (
+    "fft_comb_ratio", "sinusoid_r2", "red_to_white", "acf_peak_max", "z_mean_w",
+    "neg_extreme_ratio", "z_p95_phys", "neg_tail_ratio", "dip_to_flare_frac", "z_p05_phys",
+    "frac_dip_5s", "in_vs_out_mad", "bls_full_snr", "best_dur_h", "box_sharp_vs_broad",
+    "depth_consistency", "shoulder_asym", "odd_even_diff", "neg_top3_conc", "z_p01_phys",
+    "frac_dip_2_5s", "frac_dip_3_5s", "z_p005", "bls_short_duty", "v_shape_ratio",
+    "fast_depth_retain", "transit_rate_5_0_per_10d", "bls_short_sec_ratio",
+    "ingress_egress_asym", "best_cdpp_snr", "spacing_regularity",
+)
+
+# Strictly unsupervised adversarial mission-discriminator pruned physical features (16 features, zero TESS labels used)
+PHYSICAL_INVARIANT_FEATURES = (
+    "z_p005", "z_p01_phys", "z_p05_phys", "neg_top3_conc",
+    "best_cdpp_snr", "best_dur_h", "ingress_egress_asym", "shoulder_asym",
+    "depth_consistency", "odd_even_diff", "bls_short_duty", "bls_short_sec_ratio",
+    "acf_peak_max", "sinusoid_r2", "frac_dip_2_5s", "frac_dip_3_5s",
+)
+
+PHYSICAL_INVARIANT_ALT_FEATURES = (
+    "z_p95_phys", "box_sharp_vs_broad", "fast_depth_retain", "best_dur_h",
+    "v_shape_ratio", "ingress_egress_asym", "shoulder_asym", "transit_rate_5_0_per_10d",
+    "depth_consistency", "spacing_regularity", "odd_even_diff", "bls_short_duty",
+    "bls_short_sec_ratio", "acf_peak_max", "sinusoid_r2", "dip_to_flare_frac",
+)
+
+# Multi-iteration hyperparameter schedule ordered from balanced baseline to regularized shallow/medium tuning
 ITERATION_PROFILES: tuple[dict[str, Any], ...] = (
     {"max_depth": 6, "learning_rate": 0.05, "min_child_weight": 1, "subsample": 0.80, "colsample_bytree": 0.80, "reg_alpha": 0.0, "reg_lambda": 1.0, "gamma": 0.0},
     {"max_depth": 8, "learning_rate": 0.04, "min_child_weight": 5, "subsample": 0.85, "colsample_bytree": 0.80, "reg_alpha": 0.5, "reg_lambda": 2.0, "gamma": 0.1},
     {"max_depth": 9, "learning_rate": 0.03, "min_child_weight": 8, "subsample": 0.85, "colsample_bytree": 0.85, "reg_alpha": 1.0, "reg_lambda": 4.0, "gamma": 0.15},
     {"max_depth": 10, "learning_rate": 0.025, "min_child_weight": 12, "subsample": 0.90, "colsample_bytree": 0.80, "reg_alpha": 1.5, "reg_lambda": 6.0, "gamma": 0.2},
     {"max_depth": 7, "learning_rate": 0.02, "min_child_weight": 6, "subsample": 0.85, "colsample_bytree": 0.75, "reg_alpha": 2.0, "reg_lambda": 8.0, "gamma": 0.1},
+)
+
+CROSS_MISSION_PROFILES: tuple[dict[str, Any], ...] = (
+    {"max_depth": 5, "learning_rate": 0.025, "min_child_weight": 30, "subsample": 0.80, "colsample_bytree": 0.75, "reg_alpha": 3.0, "reg_lambda": 20.0, "gamma": 0.4},
+    {"max_depth": 4, "learning_rate": 0.03, "min_child_weight": 30, "subsample": 0.80, "colsample_bytree": 0.75, "reg_alpha": 5.0, "reg_lambda": 25.0, "gamma": 0.5},
+    {"max_depth": 5, "learning_rate": 0.025, "min_child_weight": 40, "subsample": 0.75, "colsample_bytree": 0.70, "reg_alpha": 5.0, "reg_lambda": 30.0, "gamma": 0.5},
+    {"max_depth": 6, "learning_rate": 0.025, "min_child_weight": 25, "subsample": 0.80, "colsample_bytree": 0.65, "reg_alpha": 3.0, "reg_lambda": 15.0, "gamma": 0.3},
+    {"max_depth": 5, "learning_rate": 0.03, "min_child_weight": 20, "subsample": 0.85, "colsample_bytree": 0.85, "reg_alpha": 1.0, "reg_lambda": 10.0, "gamma": 0.2},
 )
 
 
@@ -75,11 +128,29 @@ def add_precomputed_interactions(X: pd.DataFrame) -> pd.DataFrame:
 def build_feature_matrix(df: pd.DataFrame, feature_mode: str = "flux15") -> tuple[pd.DataFrame, list[str]]:
     """Construct aligned feature matrix X without target or mission-specific metadata leakage."""
     mode = feature_mode.lower()
+    physical_modes = {
+        "physical_all": PHYSICAL_ALL_FEATURES,
+        "physical_low_ks": PHYSICAL_LOW_KS_FEATURES,
+        "physical_invariant": PHYSICAL_INVARIANT_FEATURES,
+        "physical_invariant_alt": PHYSICAL_INVARIANT_ALT_FEATURES,
+    }
+    if mode in physical_modes:
+        cols = physical_modes[mode]
+        missing_phys = [c for c in cols if c not in df.columns]
+        if missing_phys:
+            raise KeyError(f"Missing {mode} features: {missing_phys}")
+        X = df[list(cols)].astype(float).replace([np.inf, -np.inf], np.nan)
+        return X, list(X.columns)
+
     if mode == "normalized" or all(c in df.columns for c in NORMALIZED_FEATURES):
         missing_norm = [c for c in NORMALIZED_FEATURES if c not in df.columns]
         if missing_norm:
             raise KeyError(f"Missing normalized features: {missing_norm}")
         X = df[list(NORMALIZED_FEATURES)].astype(float).replace([np.inf, -np.inf], np.nan)
+        return X, list(X.columns)
+
+    if all(c in df.columns for c in PHYSICAL_INVARIANT_FEATURES):
+        X = df[list(PHYSICAL_INVARIANT_FEATURES)].astype(float).replace([np.inf, -np.inf], np.nan)
         return X, list(X.columns)
 
     missing = [c for c in BASE_FLUX_FEATURES if c not in df.columns]
@@ -142,7 +213,14 @@ def load_data(
 
     df = pd.read_csv(in_path)
     df = df[df["Label"].isin([0, 1])].reset_index(drop=True)
-    eff_mode = "normalized" if (feature_mode == "normalized" or all(c in df.columns for c in NORMALIZED_FEATURES)) else feature_mode
+    if feature_mode.startswith("physical"):
+        eff_mode = feature_mode
+    elif feature_mode == "normalized" or all(c in df.columns for c in NORMALIZED_FEATURES):
+        eff_mode = "normalized"
+    elif all(c in df.columns for c in PHYSICAL_INVARIANT_FEATURES):
+        eff_mode = "physical_invariant"
+    else:
+        eff_mode = feature_mode
     X, _ = build_feature_matrix(df, eff_mode)
     y = df["Label"].to_numpy(dtype=np.int64)
 
@@ -481,8 +559,9 @@ def train_model(
 
     with tempfile.TemporaryDirectory(prefix="xgb_iters_") as tmp_dir:
         tmp_root = Path(tmp_dir)
+        profile_bank = CROSS_MISSION_PROFILES if effective_mode.startswith("physical") else ITERATION_PROFILES
         for idx in range(1, total_iters + 1):
-            profile = ITERATION_PROFILES[(idx - 1) % len(ITERATION_PROFILES)]
+            profile = profile_bank[(idx - 1) % len(profile_bank)]
             cand_model = tmp_root / f"iter_{idx}_model.json"
             cand_meta = tmp_root / f"iter_{idx}_meta.json"
             cand_metrics = tmp_root / f"iter_{idx}_metrics.json"
@@ -581,7 +660,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--history-out", default="models/xgboost_training_history.csv")
     parser.add_argument("--importance-out", default="models/xgboost_feature_importance.csv")
     parser.add_argument("--run-log-out", default="models/training_metrics_log.csv")
-    parser.add_argument("--feature-mode", default="flux15", choices=["flux15", "ratios", "both", "normalized"])
+    parser.add_argument(
+        "--feature-mode",
+        default="flux15",
+        choices=[
+            "flux15",
+            "ratios",
+            "both",
+            "normalized",
+            "physical_invariant",
+            "physical_low_ks",
+            "physical_all",
+            "physical_invariant_alt",
+        ],
+    )
     parser.add_argument("--no-interactions", action="store_true", help="Disable engineered interaction features.")
     parser.add_argument("--val-fraction", type=float, default=0.15)
     parser.add_argument("--n-estimators", type=int, default=1200)

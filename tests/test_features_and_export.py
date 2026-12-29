@@ -796,6 +796,81 @@ class TestPrepareNormalizedFeatures:
         )
         assert rep["row_level_metrics"]["accuracy"] >= 0.75
 
+    def test_physical_features_and_ensemble_roundtrip(self, tmp_path):
+        import sys
+        scripts_dir = Path(__file__).parent.parent / "scripts"
+        if str(scripts_dir) not in sys.path:
+            sys.path.insert(0, str(scripts_dir))
+        from prepare_normalized_features import PHYSICAL_FEATURE_COLUMNS, process_lightcurves_csv
+        from test_xgboost import evaluate_model
+        from train_xgboost import PHYSICAL_INVARIANT_FEATURES, train_model
+
+        rng = np.random.default_rng(11)
+        rows = []
+        for i in range(40):
+            lbl = (i // 2) % 2
+            t = np.linspace(0, 30, 300)
+            trend = 1.0 + 0.008 * np.sin(2 * np.pi * t / 10.0)
+            flux = trend + rng.normal(0, 0.0007, 300)
+            if lbl == 1:
+                flux[70:76] -= 0.015
+                flux[190:196] -= 0.015
+            flux[25] = np.nan
+            row = {
+                "KIC_ID": f"KIC_{i // 2}",
+                "Mission": "Kepler",
+                "Quarter": 1,
+                "Duration_Days": 30.0,
+                "Source_File": f"p_{i}.fits",
+            }
+            for j, val in enumerate(flux, start=1):
+                row[f"Flux_{j}"] = val
+            row["Label"] = lbl
+            rows.append(row)
+
+        raw_lc_csv = tmp_path / "lc_phys.csv"
+        phys_csv = tmp_path / "phys_feats.csv"
+        pd.DataFrame(rows).to_csv(raw_lc_csv, index=False)
+
+        summary = process_lightcurves_csv(
+            raw_lc_csv,
+            phys_csv,
+            feature_set="physical",
+            workers=1,
+            show_progress=False,
+        )
+        assert summary["total_rows"] == 40
+        out_df = pd.read_csv(phys_csv)
+        assert all(c in out_df.columns for c in PHYSICAL_FEATURE_COLUMNS)
+
+        meta = train_model(
+            input_path=phys_csv,
+            model_out=tmp_path / "mp.json",
+            meta_out=tmp_path / "mp_meta.json",
+            metrics_out=tmp_path / "mp_train.json",
+            history_out=tmp_path / "mp_hist.csv",
+            importance_out=tmp_path / "mp_imp.csv",
+            run_log_out=tmp_path / "log.csv",
+            feature_mode="physical_invariant",
+            n_estimators=25,
+            max_depth=4,
+            early_stopping_rounds=10,
+            iterations=1,
+        )
+        assert meta["feature_mode"] == "physical_invariant"
+        assert meta["feature_columns"] == list(PHYSICAL_INVARIANT_FEATURES)
+        rep = evaluate_model(
+            input_path=phys_csv,
+            model_path=tmp_path / "mp.json",
+            meta_path=tmp_path / "mp_meta.json",
+            predictions_out=tmp_path / "preds.csv",
+            metrics_out=tmp_path / "test.json",
+            test_log_out=tmp_path / "tlog.csv",
+            ensemble_models=[tmp_path / "mp.json", tmp_path / "mp.json"],
+        )
+        assert "classification_report" in rep
+        assert rep["row_level_metrics"]["accuracy"] >= 0.70
+
     def test_pytorch_cnn_and_lstm_end_to_end_when_installed(self, tmp_path):
         pytest.importorskip("torch")
         import sys

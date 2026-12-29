@@ -226,31 +226,41 @@ Or explicitly pass a specific test directory:
 python scripts/test_xgboost.py --input data/features/kepler_full_xgb
 ```
 
-### Option 2: Cross-Mission Train on Kepler CSV -> Test on TESS CSV
+### Option 2: Cross-Mission Train on Kepler CSV -> Test on TESS CSV (Recommended)
 
-First, detrend and normalize `Kepler_excel_folder/kepler_lightcurves.csv` and `Tess_excel_folder/tess_lightcurves.csv` using Savitzky-Golay detrending, upward cosmic-ray clipping, and per-curve robust MAD z-score normalization (puts both telescopes onto the same `1-sigma` scale):
+Extract the `59` physical-time detrended, CDPP, BLS-periodogram, and transit morphology features from `Kepler_excel_folder/kepler_lightcurves.csv` and `Tess_excel_folder/tess_lightcurves.csv` (uses each curve's actual `Duration_Days` instead of raw bin counts):
 
 ```powershell
-python scripts/prepare_normalized_features.py --input Kepler_excel_folder/kepler_lightcurves.csv --output Kepler_excel_folder/kepler_normalized_features.csv --workers 8
+python scripts/prepare_normalized_features.py --input Kepler_excel_folder/kepler_lightcurves.csv --output Kepler_excel_folder/kepler_physical_features.csv --feature-set physical --workers 8
 ```
 
 ```powershell
-python scripts/prepare_normalized_features.py --input Tess_excel_folder/tess_lightcurves.csv --output Tess_excel_folder/tess_normalized_features.csv --workers 8
+python scripts/prepare_normalized_features.py --input Tess_excel_folder/tess_lightcurves.csv --output Tess_excel_folder/tess_physical_features.csv --feature-set physical --workers 8
 ```
 
-Train `5` iterations on the detrended, normalized Kepler features (`--feature-mode normalized` + `--balance`):
+Train `5` regularized cross-mission iterations on Kepler using the `16` domain-invariant physical features (`--feature-mode physical_invariant` + `--balance`):
 
 ```powershell
-python scripts/train_xgboost.py --input Kepler_excel_folder/kepler_normalized_features.csv --feature-mode normalized --iterations 5 --balance --model-out models/xgboost_cross_normalized.json --meta-out models/xgboost_cross_normalized_meta.json
+python scripts/train_xgboost.py --input Kepler_excel_folder/kepler_physical_features.csv --feature-mode physical_invariant --iterations 5 --balance --model-out models/xgboost_cross_physical_invariant.json --meta-out models/xgboost_cross_physical_invariant_meta.json
 ```
 
-Evaluate the detrended, normalized cross-mission model on `Tess_excel_folder/tess_normalized_features.csv` using the tuned F1 threshold (`--threshold auto_f1`):
+Test the trained model on TESS (`Tess_excel_folder/tess_physical_features.csv`) using the Kepler validation F1 threshold (`--threshold auto_f1`):
 
 ```powershell
-python scripts/test_xgboost.py --input Tess_excel_folder/tess_normalized_features.csv --model models/xgboost_cross_normalized.json --meta models/xgboost_cross_normalized_meta.json --threshold auto_f1
+python scripts/test_xgboost.py --input Tess_excel_folder/tess_physical_features.csv --model models/xgboost_cross_physical_invariant.json --meta models/xgboost_cross_physical_invariant_meta.json --threshold auto_f1
 ```
 
-View saved training run comparisons and test metrics logs anytime:
+Or run the full reproducible HPO, 7-experiment comparison, 5-seed champion ensemble, Gain/Permutation/TreeSHAP importance, and plots pipeline in one step:
+
+```powershell
+python scripts/run_xgboost_experiments.py
+```
+
+View saved experiment comparisons, training logs, and TESS test logs anytime:
+
+```powershell
+Import-Csv models/experiments/experiment_comparison.csv | Format-Table -AutoSize
+```
 
 ```powershell
 Import-Csv models/training_metrics_log.csv | Format-Table -AutoSize
@@ -258,6 +268,24 @@ Import-Csv models/training_metrics_log.csv | Format-Table -AutoSize
 
 ```powershell
 Import-Csv models/testing_metrics_log.csv | Format-Table -AutoSize
+```
+
+*(Legacy Option)* Train and test using the older `16` bin-index normalized features instead of physical-time features:
+
+```powershell
+python scripts/prepare_normalized_features.py --input Kepler_excel_folder/kepler_lightcurves.csv --output Kepler_excel_folder/kepler_normalized_features.csv --feature-set normalized --workers 8
+```
+
+```powershell
+python scripts/prepare_normalized_features.py --input Tess_excel_folder/tess_lightcurves.csv --output Tess_excel_folder/tess_normalized_features.csv --feature-set normalized --workers 8
+```
+
+```powershell
+python scripts/train_xgboost.py --input Kepler_excel_folder/kepler_normalized_features.csv --feature-mode normalized --iterations 5 --balance --model-out models/xgboost_cross_normalized.json --meta-out models/xgboost_cross_normalized_meta.json
+```
+
+```powershell
+python scripts/test_xgboost.py --input Tess_excel_folder/tess_normalized_features.csv --model models/xgboost_cross_normalized.json --meta models/xgboost_cross_normalized_meta.json --threshold auto_f1
 ```
 
 ---
