@@ -37,6 +37,13 @@ RATIO_FEATURES = (
     "dip_to_peak", "mean_shift_std",
 )
 
+NORMALIZED_FEATURES = (
+    "z_mean", "z_std", "z_min", "z_max",
+    "z_p01", "z_p05", "z_p25", "z_p75", "z_p95", "z_p99",
+    "frac_dip_2_5", "frac_dip_4_0", "frac_flare_3_0",
+    "tail_asym", "max_box_snr", "dip_clusters",
+)
+
 # Multi-iteration hyperparameter schedule ordered from balanced baseline to deeper/regularized tuning
 ITERATION_PROFILES: tuple[dict[str, Any], ...] = (
     {"max_depth": 6, "learning_rate": 0.05, "min_child_weight": 1, "subsample": 0.80, "colsample_bytree": 0.80, "reg_alpha": 0.0, "reg_lambda": 1.0, "gamma": 0.0},
@@ -67,11 +74,18 @@ def add_precomputed_interactions(X: pd.DataFrame) -> pd.DataFrame:
 
 def build_feature_matrix(df: pd.DataFrame, feature_mode: str = "flux15") -> tuple[pd.DataFrame, list[str]]:
     """Construct aligned feature matrix X without target or mission-specific metadata leakage."""
+    mode = feature_mode.lower()
+    if mode == "normalized" or all(c in df.columns for c in NORMALIZED_FEATURES):
+        missing_norm = [c for c in NORMALIZED_FEATURES if c not in df.columns]
+        if missing_norm:
+            raise KeyError(f"Missing normalized features: {missing_norm}")
+        X = df[list(NORMALIZED_FEATURES)].astype(float).replace([np.inf, -np.inf], np.nan)
+        return X, list(X.columns)
+
     missing = [c for c in BASE_FLUX_FEATURES if c not in df.columns]
     if missing:
         raise KeyError(f"Missing features: {missing}")
 
-    mode = feature_mode.lower()
     eps = 1e-9
 
     ratio_df = pd.DataFrame(index=df.index)
@@ -128,7 +142,8 @@ def load_data(
 
     df = pd.read_csv(in_path)
     df = df[df["Label"].isin([0, 1])].reset_index(drop=True)
-    X, _ = build_feature_matrix(df, feature_mode)
+    eff_mode = "normalized" if (feature_mode == "normalized" or all(c in df.columns for c in NORMALIZED_FEATURES)) else feature_mode
+    X, _ = build_feature_matrix(df, eff_mode)
     y = df["Label"].to_numpy(dtype=np.int64)
 
     group_col = "KIC_ID" if "KIC_ID" in df.columns else ("TIC_ID" if "TIC_ID" in df.columns else None)
@@ -141,7 +156,7 @@ def load_data(
         cut = max(1, int(round(len(df) * (1 - val_fraction))))
         tr_idx, va_idx = perm[:cut], perm[cut:]
 
-    return X.iloc[tr_idx], y[tr_idx], X.iloc[va_idx], y[va_idx], feature_mode
+    return X.iloc[tr_idx], y[tr_idx], X.iloc[va_idx], y[va_idx], eff_mode
 
 
 def compute_metrics(y: np.ndarray, probs: np.ndarray, threshold: float = 0.5) -> dict[str, Any]:
@@ -165,11 +180,20 @@ def compute_metrics(y: np.ndarray, probs: np.ndarray, threshold: float = 0.5) ->
 
 
 def find_thresholds(y: np.ndarray, probs: np.ndarray) -> tuple[float, float]:
-    """Find optimal thresholds maximizing accuracy and F1 on validation probabilities."""
+    """Find optimal thresholds maximizing accuracy and F1 on validation probabilities.
+
+    Breaks ties in favor of the threshold closest to 0.50.
+    """
     grid = np.linspace(0.10, 0.90, 81)
-    acc_scores = [accuracy_score(y, probs >= t) for t in grid]
-    f1_scores = [f1_score(y, probs >= t, zero_division=0) for t in grid]
-    return round(float(grid[int(np.argmax(acc_scores))]), 4), round(float(grid[int(np.argmax(f1_scores))]), 4)
+    best_acc_idx = max(
+        range(len(grid)),
+        key=lambda i: (round(float(accuracy_score(y, probs >= grid[i])), 12), -abs(float(grid[i]) - 0.5)),
+    )
+    best_f1_idx = max(
+        range(len(grid)),
+        key=lambda i: (round(float(f1_score(y, probs >= grid[i], zero_division=0)), 12), -abs(float(grid[i]) - 0.5)),
+    )
+    return round(float(grid[best_acc_idx]), 4), round(float(grid[best_f1_idx]), 4)
 
 
 def get_probabilities(booster: xgb.Booster, X: pd.DataFrame) -> np.ndarray:
@@ -557,7 +581,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--history-out", default="models/xgboost_training_history.csv")
     parser.add_argument("--importance-out", default="models/xgboost_feature_importance.csv")
     parser.add_argument("--run-log-out", default="models/training_metrics_log.csv")
-    parser.add_argument("--feature-mode", default="flux15", choices=["flux15", "ratios", "both"])
+    parser.add_argument("--feature-mode", default="flux15", choices=["flux15", "ratios", "both", "normalized"])
     parser.add_argument("--no-interactions", action="store_true", help="Disable engineered interaction features.")
     parser.add_argument("--val-fraction", type=float, default=0.15)
     parser.add_argument("--n-estimators", type=int, default=1200)

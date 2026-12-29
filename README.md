@@ -228,16 +228,26 @@ python scripts/test_xgboost.py --input data/features/kepler_full_xgb
 
 ### Option 2: Cross-Mission Train on Kepler CSV -> Test on TESS CSV
 
-Train `5` iterations on `Kepler_excel_folder/kepler_features.csv` using balanced weights and scale-invariant ratio features (`--balance` prevents low probabilities from hiding positives on TESS):
+First, detrend and normalize `Kepler_excel_folder/kepler_lightcurves.csv` and `Tess_excel_folder/tess_lightcurves.csv` using Savitzky-Golay detrending, upward cosmic-ray clipping, and per-curve robust MAD z-score normalization (puts both telescopes onto the same `1-sigma` scale):
 
 ```powershell
-python scripts/train_xgboost.py --input Kepler_excel_folder/kepler_features.csv --feature-mode ratios --iterations 5 --balance --model-out models/xgboost_cross_ratios.json --meta-out models/xgboost_cross_ratios_meta.json
+python scripts/prepare_normalized_features.py --input Kepler_excel_folder/kepler_lightcurves.csv --output Kepler_excel_folder/kepler_normalized_features.csv --workers 8
 ```
 
-Evaluate the cross-mission model on `Tess_excel_folder/tess_features.csv` using the tuned F1 threshold (`--threshold auto_f1`):
+```powershell
+python scripts/prepare_normalized_features.py --input Tess_excel_folder/tess_lightcurves.csv --output Tess_excel_folder/tess_normalized_features.csv --workers 8
+```
+
+Train `5` iterations on the detrended, normalized Kepler features (`--feature-mode normalized` + `--balance`):
 
 ```powershell
-python scripts/test_xgboost.py --input Tess_excel_folder/tess_features.csv --model models/xgboost_cross_ratios.json --meta models/xgboost_cross_ratios_meta.json --threshold auto_f1
+python scripts/train_xgboost.py --input Kepler_excel_folder/kepler_normalized_features.csv --feature-mode normalized --iterations 5 --balance --model-out models/xgboost_cross_normalized.json --meta-out models/xgboost_cross_normalized_meta.json
+```
+
+Evaluate the detrended, normalized cross-mission model on `Tess_excel_folder/tess_normalized_features.csv` using the tuned F1 threshold (`--threshold auto_f1`):
+
+```powershell
+python scripts/test_xgboost.py --input Tess_excel_folder/tess_normalized_features.csv --model models/xgboost_cross_normalized.json --meta models/xgboost_cross_normalized_meta.json --threshold auto_f1
 ```
 
 View saved training run comparisons and test metrics logs anytime:

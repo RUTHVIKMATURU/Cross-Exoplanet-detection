@@ -734,6 +734,68 @@ class TestSequenceModelScripts:
         assert X_tr.ndim == 3 and X_tr.shape[1:] == (60, 1)
         assert len(X_va) >= 1 and info["source_type"] == "lightcurve_csv"
 
+
+class TestPrepareNormalizedFeatures:
+    def test_detrend_normalize_and_train_test_roundtrip(self, tmp_path):
+        import sys
+        scripts_dir = Path(__file__).parent.parent / "scripts"
+        if str(scripts_dir) not in sys.path:
+            sys.path.insert(0, str(scripts_dir))
+        from prepare_normalized_features import NORMALIZED_FEATURE_COLUMNS, process_lightcurves_csv
+        from test_xgboost import evaluate_model
+        from train_xgboost import train_model
+
+        rng = np.random.default_rng(3)
+        rows = []
+        for i in range(40):
+            lbl = (i // 2) % 2
+            t = np.linspace(0, 27, 250)
+            trend = 1.0 + 0.01 * np.sin(2 * np.pi * t / 9.0)
+            flux = trend + rng.normal(0, 0.0008, 250)
+            if lbl == 1:
+                flux[80:86] -= 0.015
+                flux[180:186] -= 0.015
+            flux[20] = np.nan
+            row = {"KIC_ID": f"KIC_{i // 2}", "Mission": "Kepler", "Quarter": 1, "Source_File": f"f_{i}.fits"}
+            for j, val in enumerate(flux, start=1):
+                row[f"Flux_{j}"] = val
+            row["Label"] = lbl
+            rows.append(row)
+
+        raw_lc_csv = tmp_path / "lc.csv"
+        norm_feat_csv = tmp_path / "norm_feats.csv"
+        pd.DataFrame(rows).to_csv(raw_lc_csv, index=False)
+
+        summary = process_lightcurves_csv(raw_lc_csv, norm_feat_csv, window_length=51, workers=1, show_progress=False)
+        assert summary["total_rows"] == 40
+        out_df = pd.read_csv(norm_feat_csv)
+        assert all(c in out_df.columns for c in NORMALIZED_FEATURE_COLUMNS)
+
+        meta = train_model(
+            input_path=norm_feat_csv,
+            model_out=tmp_path / "m.json",
+            meta_out=tmp_path / "m_meta.json",
+            metrics_out=tmp_path / "m_train.json",
+            history_out=tmp_path / "m_hist.csv",
+            importance_out=tmp_path / "m_imp.csv",
+            run_log_out=tmp_path / "log.csv",
+            feature_mode="normalized",
+            n_estimators=30,
+            max_depth=4,
+            early_stopping_rounds=10,
+            iterations=1,
+        )
+        assert meta["feature_mode"] == "normalized"
+        rep = evaluate_model(
+            input_path=norm_feat_csv,
+            model_path=tmp_path / "m.json",
+            meta_path=tmp_path / "m_meta.json",
+            predictions_out=tmp_path / "preds.csv",
+            metrics_out=tmp_path / "test.json",
+            test_log_out=tmp_path / "tlog.csv",
+        )
+        assert rep["row_level_metrics"]["accuracy"] >= 0.75
+
     def test_pytorch_cnn_and_lstm_end_to_end_when_installed(self, tmp_path):
         pytest.importorskip("torch")
         import sys
